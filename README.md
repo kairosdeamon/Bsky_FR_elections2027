@@ -1,5 +1,7 @@
 # Bsky_FR_elections2027
 
+![CI](https://github.com/kairosdeamon/Bsky_FR_elections2027/actions/workflows/ci.yml/badge.svg)
+
 Prototype expérimental d’analyse de médias sociaux par communautés pour la présidentielle française 2027, à partir de données publiques Bluesky.
 
 ## DoD du test
@@ -43,6 +45,10 @@ pytest -q
 
 Les tests unitaires couvrent le sentiment et les métriques de communauté. Les tests de smoke couvrent la santé des services et l’API avec les conteneurs démarrés.
 
+## CI
+
+Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) démarre PostgreSQL, Redis et Neo4j avec Docker Compose, attend leur disponibilité, installe les dépendances puis exécute `pytest -q`. Il ne dépend pas de l’API Bluesky pour rester reproductible.
+
 ## Comptes seed et vérification
 
 La liste est dans `seeds.json`. Les comptes sans compte Bluesky officiel vérifiable ont été exclus, ainsi que les comptes portant des labels d’imposture ou explicitement marqués non officiels. La liste documente les choix de curation ; elle peut être adaptée sans modifier le pipeline.
@@ -56,6 +62,16 @@ Régénérer l’image :
 ```bash
 python render_graph.py
 ```
+
+## Base pour l’itération 1
+
+Cette version sert de socle pour la première itération :
+
+- brancher un qualificateur LLM derrière l’interface de sentiment existante ;
+- ajouter la collecte temps réel via Jetstream ;
+- étendre et vérifier la liste des seeds candidats/campagnes/partis ;
+- ajouter des tests navigateur pour le zoom, la rotation et le clic sur un nœud ;
+- ajouter des fixtures de données pour des tests d’intégration sans appel externe.
 
 ## Limites du prototype
 
