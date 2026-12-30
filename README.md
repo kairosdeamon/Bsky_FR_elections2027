@@ -47,6 +47,16 @@ Les tests unitaires couvrent le sentiment et les métriques de communauté. Les 
 
 La liste est dans `seeds.json`. Les comptes sans compte Bluesky officiel vérifiable ont été exclus, ainsi que les comptes portant des labels d’imposture ou explicitement marqués non officiels. La liste documente les choix de curation ; elle peut être adaptée sans modifier le pipeline.
 
+## Image de vérification
+
+`docs/graph-test.png` présente la collecte réelle de test : 18 seeds, 1 099 nœuds, 1 527 interactions et 429 contenus. Les seeds sont numérotés et listés avec leur communauté.
+
+Régénérer l’image :
+
+```bash
+python render_graph.py
+```
+
 ## Limites du prototype
 
 - Le sentiment est un **lexique français simple**, pas un LLM.

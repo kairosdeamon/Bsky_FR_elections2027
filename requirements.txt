@@ -8,5 +8,6 @@ neo4j
 networkx
 numpy
 scipy
+matplotlib
 pytest
 httpx
