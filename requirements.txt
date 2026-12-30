@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+requests
+websockets
+psycopg[binary]
+redis
+neo4j
+networkx
+numpy
+scipy
+pytest
+httpx
