@@ -107,4 +107,5 @@ Le qualificateur LLM avec repli lexique (PR #4) et la collecte temps réel Jetst
 - Sans `MISTRAL_API_KEY`, le sentiment repose sur un **lexique français simple** ; les appels LLM sont cachés 24 h dans Redis et retombent sur ce lexique en cas d’échec.
 - La fidélité et l’interférence sont des **proxys** calculés sur les replies/reposts collectés.
 - La collecte est bornée par `--max-pages`, `--max-threads` et `--max-replies` pour rester légère.
-- Les données sont publiques et la période est relative à la date de collecte.
+- Les données sont publiques et la période est relative à la date de collecte ;
+- la couverture des seeds reste incomplète : **19 des 29 candidats déclarés** n’ont pas de compte Bluesky vérifiable (profils vides ou homonymes), listés dans [docs/qualite-et-limites.md](docs/qualite-et-limites.md#limites-assumées).
