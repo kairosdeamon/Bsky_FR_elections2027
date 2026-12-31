@@ -183,9 +183,37 @@
         });
     }
 
+    function markerSizes(list) {
+      const values = list.map(node => {
+        const metrics = node.metrics || {};
+        return metrics.eigenvector_centrality ?? metrics.degree ?? 0;
+      });
+      const maxValue = Math.max(...values, 0.000001);
+      return values.map(value => 5 + 15 * Math.sqrt(value / maxValue));
+    }
+
+    function graphLayout(nodes) {
+      let maxAbs = 1;
+      nodes.forEach(node => {
+        maxAbs = Math.max(maxAbs, Math.abs(node.x), Math.abs(node.y), Math.abs(node.z));
+      });
+      const distance = maxAbs * 2.5;
+      return {
+        ...layout,
+        scene: {
+          ...layout.scene,
+          camera: {
+            eye: { x: distance * 0.6, y: distance * 0.6, z: distance * 0.48 },
+            center: { x: 0, y: 0, z: 0 },
+            up: { x: 0, y: 0, z: 1 },
+          },
+        },
+      };
+    }
+
     function nodeTrace(list, name, overrides) {
       const marker = {
-        size: list.map(node => 5 + Math.min(14, (node.metrics.degree || 0) * 1.5)),
+        size: markerSizes(list),
         color: list.map(node => communityColor(node.community)),
         opacity: 0.92,
         line: { color: list.map(node => node.is_seed ? '#ffffff' : 'rgba(0,0,0,0)'), width: 2 },
@@ -235,7 +263,7 @@
       const nodes = view === 'untrusted'
         ? graphData.nodes
         : graphData.nodes.filter(node => !isFlagged(node));
-      Plotly.react('graph', buildTraces(nodes, graphData.edges), layout, { responsive: true, displaylogo: false });
+      Plotly.react('graph', buildTraces(nodes, graphData.edges), graphLayout(nodes), { responsive: true, displaylogo: false });
     }
 
     let sankeyData = { range: null, candidates: [], labels: [], links: [] };
@@ -343,7 +371,7 @@
       health.textContent = Object.entries(healthData).map(([key, value]) => `${key}: ${value}`).join(' · ');
       graphData = await graphResponse.json();
       const trustedNodes = graphData.nodes.filter(node => !isFlagged(node));
-      Plotly.newPlot('graph', buildTraces(trustedNodes, graphData.edges), layout, { responsive: true, displaylogo: false });
+      Plotly.newPlot('graph', buildTraces(trustedNodes, graphData.edges), graphLayout(trustedNodes), { responsive: true, displaylogo: false });
       document.getElementById('graph').on('plotly_click', event => {
         const point = event.points && event.points[0];
         if (point && point.customdata) showNode(point.customdata);

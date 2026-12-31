@@ -341,7 +341,6 @@ def analyse_and_store(cur, driver, nodes, edges):
 
 
 def _collect(days=14, max_pages=10, max_threads=20, max_replies=50):
-    init_db()
     seeds = json.loads(Path(__file__).with_name("seeds.json").read_text(encoding="utf-8"))
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     cache = redis_client()
@@ -404,6 +403,7 @@ def params_key(days, max_pages, max_threads, max_replies, seeds):
 
 
 def collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False):
+    init_db()
     seeds = json.loads(Path(__file__).with_name("seeds.json").read_text(encoding="utf-8"))
     key = params_key(days, max_pages, max_threads, max_replies, seeds)
     if not force:

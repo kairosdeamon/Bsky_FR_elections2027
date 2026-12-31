@@ -30,9 +30,15 @@ POSITIONS = [
     (0.0, 0.0, 1.5), (0.0, 0.0, -1.5), (1.0, 1.0, 1.0), (-1.0, 1.0, -1.0),
     (1.0, -1.0, -1.0), (-1.0, -1.0, 1.0), (0.7, 0.7, -0.7), (-0.7, -0.7, 0.7),
 ]
-for node, position in zip(NODES, POSITIONS):
+for index, (node, position) in enumerate(zip(NODES, POSITIONS)):
     node["x"], node["y"], node["z"] = position
-    node["metrics"] = {"degree": 3, "centrality": 0.2, "loyalty": 0.5, "interference": 0.5}
+    node["metrics"] = {
+        "degree": 3,
+        "centrality": 0.2,
+        "eigenvector_centrality": round(0.05 + (index % 5) * 0.02, 3),
+        "loyalty": 0.5,
+        "interference": 0.5,
+    }
     node["description"] = f"Profil de test de {node['display_name']}."
 
 EDGES = [

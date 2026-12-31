@@ -65,6 +65,13 @@ def community_metrics(graph, communities, edges):
             interaction_counts[target]["external"] += 1
 
     degree_centrality = nx.degree_centrality(graph)
+    try:
+        eigenvector_centrality = nx.eigenvector_centrality_numpy(graph)
+    except Exception:
+        try:
+            eigenvector_centrality = nx.pagerank(graph)
+        except Exception:
+            eigenvector_centrality = {node: 0.0 for node in graph.nodes}
     metrics = {}
     for node in graph.nodes:
         counts = interaction_counts[node]
@@ -73,6 +80,7 @@ def community_metrics(graph, communities, edges):
             "degree": graph.degree[node],
             "weighted_degree": graph.degree(node, weight="weight"),
             "centrality": round(degree_centrality.get(node, 0.0), 4),
+            "eigenvector_centrality": round(eigenvector_centrality.get(node, 0.0), 6),
             "loyalty": round(counts["internal"] / total, 4) if total else 0.0,
             "interference": round(counts["external"] / total, 4) if total else 0.0,
             "internal_interactions": counts["internal"],
@@ -82,8 +90,14 @@ def community_metrics(graph, communities, edges):
 
 
 def layout_graph(graph):
-    if graph.number_of_nodes() == 0:
+    count = graph.number_of_nodes()
+    if count == 0:
         return {}
-    if graph.number_of_nodes() == 1:
+    if count == 1:
         return {next(iter(graph.nodes)): (0.0, 0.0, 0.0)}
-    return nx.spring_layout(graph, dim=3, seed=42, weight="weight")
+    positions = nx.spring_layout(graph, dim=3, seed=42, weight="weight")
+    scale = max(1.0, (count / 100) ** (1 / 3))
+    return {
+        node: tuple(coordinate * scale for coordinate in position)
+        for node, position in positions.items()
+    }

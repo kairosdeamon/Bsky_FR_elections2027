@@ -22,7 +22,7 @@ La méthodologie détaillée (principes, sources, collectes, analyse, qualité e
 - **Redis** : cache des réponses API, file de qualification du sentiment et cache des qualifiers LLM (24 h).
 - **Sentiment** : qualificateur LLM Mistral (`sentiment.py`) derrière l’interface existante. Sans `MISTRAL_API_KEY`, ou en cas d’échec API, repli automatique sur le lexique `analysis.sentiment_fr`. La source (`llm` ou `lexicon`) est stockée dans `posts.sentiment_source` et exposée par l’API. Modèle configurable via `MISTRAL_MODEL` (défaut `mistral-small-latest`).
 - **Neo4j** : graphe des comptes et interactions.
-- **Communautés** : Louvain via NetworkX, positions 3D par layout spring.
+- **Communautés** : Louvain via NetworkX, positions 3D par layout spring avec **écartement adaptatif au nombre de nœuds** (facteur `N^(1/3)`, caméra auto-ajustée) et **taille des marqueurs proportionnelle à la centralité eigenvector** — méthode inspirée de Gaumont et al. (2018, PLOS ONE).
 - **Frontend** : Plotly 3D, clic sur un nœud, panneau latéral avec contenu intégral. Le **Graphe complet** n’affiche que les **profils de confiance** ; la vue **Untrusted profils** affiche le graphe complet avec les imposteurs/non-officiels marqués. Vue **Timeline** : Sankey des interactions **entre communautés** (centré sur les candidats présidentiels), valeurs cumulées posts/reposts/commentaires, **curseur de dates** et détail coloré au survol d’un flux ; vue **Indicateurs**.
 
 ## Installation locale
