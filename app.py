@@ -1,0 +1,203 @@
+import json
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from db import init_db, neo4j_driver, pg_cursor, redis_client
+
+BASE_DIR = Path(__file__).parent
+app = FastAPI(title="Bsky_FR_elections2027")
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+
+
+def as_json(value):
+    if isinstance(value, str):
+        return json.loads(value)
+    return value or {}
+
+
+@app.on_event("startup")
+def startup():
+    init_db()
+
+
+@app.get("/")
+def index():
+    return FileResponse(BASE_DIR / "static" / "index.html")
+
+
+@app.get("/api/health")
+def health():
+    status = {}
+    try:
+        with pg_cursor() as cur:
+            cur.execute("SELECT 1")
+        status["postgresql"] = "ok"
+    except Exception as exc:
+        status["postgresql"] = str(exc)
+    try:
+        redis_client().ping()
+        status["redis"] = "ok"
+    except Exception as exc:
+        status["redis"] = str(exc)
+    try:
+        with neo4j_driver() as driver:
+            with driver.session() as session:
+                session.run("RETURN 1").single()
+        status["neo4j"] = "ok"
+    except Exception as exc:
+        status["neo4j"] = str(exc)
+    return status
+
+
+@app.get("/api/graph")
+def graph():
+    with pg_cursor() as cur:
+        cur.execute(
+            """
+            SELECT did, handle, display_name, entity_type, party, role, is_seed,
+                   community, x, y, z, metrics
+            FROM nodes ORDER BY is_seed DESC, did
+            """
+        )
+        nodes = [
+            {
+                "did": row[0],
+                "handle": row[1],
+                "display_name": row[2],
+                "entity_type": row[3],
+                "party": row[4],
+                "role": row[5],
+                "is_seed": row[6],
+                "community": row[7],
+                "x": row[8],
+                "y": row[9],
+                "z": row[10],
+                "metrics": as_json(row[11]),
+            }
+            for row in cur.fetchall()
+        ]
+        cur.execute("SELECT source_did, target_did, kind, ref_uri FROM edges")
+        edges = [
+            {"source": row[0], "target": row[1], "kind": row[2], "ref": row[3]}
+            for row in cur.fetchall()
+        ]
+    return {"nodes": nodes, "edges": edges}
+
+
+@app.get("/api/nodes/{did}")
+def node_detail(did: str):
+    with pg_cursor() as cur:
+        cur.execute(
+            """
+            SELECT did, handle, display_name, description, entity_type, party, role,
+                   is_seed, community, metrics, raw
+            FROM nodes WHERE did = %s
+            """,
+            (did,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Node not found")
+        node = {
+            "did": row[0],
+            "handle": row[1],
+            "display_name": row[2],
+            "description": row[3],
+            "entity_type": row[4],
+            "party": row[5],
+            "role": row[6],
+            "is_seed": row[7],
+            "community": row[8],
+            "metrics": as_json(row[9]),
+            "raw": as_json(row[10]),
+        }
+        cur.execute(
+            """
+            SELECT uri, created_at, text, link_url, sentiment_score, sentiment_label
+            FROM posts WHERE did = %s AND kind = 'post'
+            ORDER BY created_at DESC LIMIT 100
+            """,
+            (did,),
+        )
+        posts = [
+            {
+                "uri": item[0],
+                "created_at": item[1],
+                "text": item[2],
+                "link_url": item[3],
+                "sentiment_score": item[4],
+                "sentiment_label": item[5],
+            }
+            for item in cur.fetchall()
+        ]
+        cur.execute(
+            """
+            SELECT uri, created_at, text, parent_uri, sentiment_score, sentiment_label
+            FROM posts WHERE did = %s AND kind = 'comment'
+            ORDER BY created_at DESC LIMIT 100
+            """,
+            (did,),
+        )
+        comments = [
+            {
+                "uri": item[0],
+                "created_at": item[1],
+                "text": item[2],
+                "parent_uri": item[3],
+                "sentiment_score": item[4],
+                "sentiment_label": item[5],
+            }
+            for item in cur.fetchall()
+        ]
+        cur.execute(
+            """
+            SELECT p.uri, p.did, p.handle, p.created_at, p.text, p.parent_uri
+            FROM posts p JOIN posts parent ON p.parent_uri = parent.uri
+            WHERE parent.did = %s AND p.kind = 'comment'
+            ORDER BY p.created_at DESC LIMIT 100
+            """,
+            (did,),
+        )
+        replies = [
+            {
+                "uri": item[0],
+                "did": item[1],
+                "handle": item[2],
+                "created_at": item[3],
+                "text": item[4],
+                "parent_uri": item[5],
+            }
+            for item in cur.fetchall()
+        ]
+        cur.execute("SELECT kind, count(*) FROM edges WHERE source_did = %s GROUP BY kind", (did,))
+        activity = {item[0]: item[1] for item in cur.fetchall()}
+        cur.execute("SELECT kind, count(*) FROM posts WHERE did = %s GROUP BY kind", (did,))
+        activity.update({item[0]: item[1] for item in cur.fetchall()})
+        activity["replies_received"] = len(replies)
+        cur.execute(
+            """
+            SELECT coalesce(avg(sentiment_score), 0),
+                   count(*) FILTER (WHERE sentiment_label = 'positive'),
+                   count(*) FILTER (WHERE sentiment_label = 'negative'),
+                   count(*) FILTER (WHERE sentiment_label = 'neutral')
+            FROM posts WHERE did = %s
+            """,
+            (did,),
+        )
+        sentiment = cur.fetchone()
+    return {
+        "node": node,
+        "activity": activity,
+        "sentiment": {
+            "average": sentiment[0],
+            "positive": sentiment[1],
+            "negative": sentiment[2],
+            "neutral": sentiment[3],
+        },
+        "posts": posts,
+        "comments": comments,
+        "replies": replies,
+    }

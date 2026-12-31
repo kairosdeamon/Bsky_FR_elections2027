@@ -1,0 +1,20 @@
+[
+  {"handle": "delphinebatho.bsky.social", "name": "Delphine Batho", "entity_type": "person", "party": "Génération écologie", "role": "candidat"},
+  {"handle": "raphaelglucksmann.bsky.social", "name": "Raphaël Glucksmann", "entity_type": "person", "party": "Place publique", "role": "candidat"},
+  {"handle": "jlmelenchon.bsky.social", "name": "Jean-Luc Mélenchon", "entity_type": "person", "party": "La France insoumise", "role": "candidat"},
+  {"handle": "marinetondelier.fr", "name": "Marine Tondelier", "entity_type": "person", "party": "Les Écologistes / EELV", "role": "candidat"},
+  {"handle": "ep2027.bsky.social", "name": "Édouard Philippe 2027", "entity_type": "organization", "party": "Horizons", "role": "campagne", "note": "Le profil se présente comme un compte officieux de campagne."},
+  {"handle": "gabriel-attal.bsky.social", "name": "Gabriel Attal", "entity_type": "person", "party": "Campagne présidentielle 2027", "role": "candidat"},
+  {"handle": "fabien-roussel.bsky.social", "name": "Fabien Roussel", "entity_type": "person", "party": "Parti communiste français", "role": "candidat"},
+  {"handle": "xavierbertrand.bsky.social", "name": "Xavier Bertrand", "entity_type": "person", "party": "Les Républicains", "role": "candidat"},
+  {"handle": "nathalie-arthaud.bsky.social", "name": "Nathalie Arthaud", "entity_type": "person", "party": "Lutte ouvrière", "role": "candidat"},
+  {"handle": "fphilippot.bsky.social", "name": "Florian Philippot", "entity_type": "person", "party": "Les Patriotes", "role": "candidat"},
+  {"handle": "lfi.bsky.social", "name": "La France insoumise", "entity_type": "organization", "party": "La France insoumise", "role": "parti"},
+  {"handle": "partisocialiste.bsky.social", "name": "Parti socialiste", "entity_type": "organization", "party": "Parti socialiste", "role": "parti"},
+  {"handle": "placepublique.bsky.social", "name": "Place publique", "entity_type": "organization", "party": "Place publique", "role": "parti"},
+  {"handle": "lesecologistes.fr", "name": "Les Écologistes - EELV", "entity_type": "organization", "party": "Les Écologistes / EELV", "role": "parti"},
+  {"handle": "front-populaire.bsky.social", "name": "Nouveau Front Populaire", "entity_type": "organization", "party": "Nouveau Front Populaire", "role": "coalition"},
+  {"handle": "pcf.bsky.social", "name": "Parti communiste français", "entity_type": "organization", "party": "Parti communiste français", "role": "parti"},
+  {"handle": "generationecologie.bsky.social", "name": "Génération Écologie", "entity_type": "organization", "party": "Génération écologie", "role": "parti"},
+  {"handle": "loupepolitique.fr", "name": "Loupe Politique", "entity_type": "organization", "party": "Média / analyse électorale", "role": "media_seed"}
+]

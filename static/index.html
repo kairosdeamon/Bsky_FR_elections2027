@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bsky FR — Élections 2027</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, system-ui, sans-serif; background: #0f1115; color: #e7e9ee; }
+    header { padding: 12px 18px; border-bottom: 1px solid #272b33; display: flex; gap: 16px; align-items: center; }
+    header h1 { font-size: 18px; margin: 0; }
+    #health { font-size: 12px; color: #9aa3b2; }
+    main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr); height: calc(100vh - 49px); }
+    #graph { min-height: 500px; }
+    #panel { border-left: 1px solid #272b33; padding: 16px; overflow-y: auto; background: #14171d; }
+    #panel h2 { font-size: 18px; margin: 0 0 4px; }
+    #panel h3 { font-size: 14px; margin: 18px 0 6px; }
+    .muted { color: #9aa3b2; font-size: 12px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #272b33; font-size: 12px; margin: 2px 4px 2px 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    td { padding: 4px 0; border-bottom: 1px solid #272b33; }
+    td:last-child { text-align: right; }
+    details { margin: 8px 0; border: 1px solid #272b33; border-radius: 6px; padding: 8px; }
+    summary { cursor: pointer; font-weight: 600; }
+    .item { border-top: 1px solid #272b33; padding: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+    .item a { color: #7db7ff; }
+    .empty { color: #9aa3b2; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Bsky FR — Présidentielle 2027</h1>
+    <span id="health" class="muted">chargement…</span>
+  </header>
+  <main>
+    <div id="graph"></div>
+    <aside id="panel">
+      <p class="empty">Cliquez sur un nœud pour afficher le profil, le sentiment, l’influence et les contenus.</p>
+    </aside>
+  </main>
+  <script>
+    const panel = document.getElementById('panel');
+    const health = document.getElementById('health');
+
+    function communityColor(community) {
+      const value = Number.isInteger(community) ? community : 0;
+      return `hsl(${(value * 67) % 360} 70% 62%)`;
+    }
+
+    function el(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+
+    function contentList(title, items) {
+      const details = el('details');
+      details.appendChild(el('summary', `${title} (${items.length})`));
+      if (!items.length) details.appendChild(el('p', 'Aucun contenu.', 'empty'));
+      items.forEach(item => {
+        const wrapper = el('div', undefined, 'item');
+        wrapper.appendChild(el('div', item.text || '(sans texte)'));
+        const meta = [item.created_at, item.sentiment_label, item.handle].filter(Boolean).join(' · ');
+        if (meta) wrapper.appendChild(el('div', meta, 'muted'));
+        if (item.link_url && /^https?:\/\//.test(item.link_url)) {
+          const link = el('a', item.link_url);
+          link.href = item.link_url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          wrapper.appendChild(link);
+        }
+        details.appendChild(wrapper);
+      });
+      return details;
+    }
+
+    function showNode(did) {
+      fetch(`/api/nodes/${encodeURIComponent(did)}`)
+        .then(response => response.json())
+        .then(data => {
+          panel.replaceChildren();
+          const node = data.node;
+          panel.appendChild(el('h2', node.display_name || node.handle || node.did));
+          panel.appendChild(el('div', `@${node.handle || ''}`, 'muted'));
+          panel.appendChild(el('div', `Communauté ${node.community ?? '—'} · ${node.entity_type || 'inconnu'} · ${node.party || 'parti non déterminé'}`));
+          if (node.description) panel.appendChild(el('p', node.description));
+
+          panel.appendChild(el('h3', 'Sentiment (lexique FR, prototype)'));
+          const sentiment = data.sentiment;
+          panel.appendChild(el('div', `Moyenne ${Number(sentiment.average || 0).toFixed(2)} · +${sentiment.positive} / −${sentiment.negative} / =${sentiment.neutral}`));
+
+          panel.appendChild(el('h3', 'Influence et communauté'));
+          const metrics = node.metrics || {};
+          const activity = data.activity || {};
+          const table = el('table');
+          const rows = [
+            ['Posts', activity.post || 0],
+            ['Commentaires', activity.comment || 0],
+            ['Reposts', activity.repost || 0],
+            ['Follows émis', activity.follow || 0],
+            ['Réponses reçues', activity.replies_received || 0],
+            ['Degré', metrics.degree || 0],
+            ['Centralité', Number(metrics.centrality || 0).toFixed(3)],
+            ['Fidélité communauté', `${Math.round((metrics.loyalty || 0) * 100)} %`],
+            ['Interactions inter-communautés', `${Math.round((metrics.interference || 0) * 100)} %`],
+          ];
+          rows.forEach(([label, value]) => {
+            const row = el('tr');
+            row.appendChild(el('td', label));
+            row.appendChild(el('td', String(value)));
+            table.appendChild(row);
+          });
+          panel.appendChild(table);
+          panel.appendChild(el('p', 'La fidélité et l’interférence sont des proxys calculés sur les replies/reposts collectés.', 'muted'));
+
+          panel.appendChild(el('h3', 'Contenu intégral'));
+          panel.appendChild(contentList('Posts', data.posts));
+          panel.appendChild(contentList('Commentaires', data.comments));
+          panel.appendChild(contentList('Réponses reçues', data.replies));
+        })
+        .catch(error => {
+          panel.replaceChildren(el('p', `Erreur : ${error}`, 'empty'));
+        });
+    }
+
+    async function load() {
+      const [healthResponse, graphResponse] = await Promise.all([fetch('/api/health'), fetch('/api/graph')]);
+      const healthData = await healthResponse.json();
+      health.textContent = Object.entries(healthData).map(([key, value]) => `${key}: ${value}`).join(' · ');
+      const data = await graphResponse.json();
+      const nodes = data.nodes;
+      const byDid = new Map(nodes.map(node => [node.did, node]));
+      const traces = [];
+      ['follow', 'repost', 'reply'].forEach(kind => {
+        const x = [], y = [], z = [];
+        data.edges.filter(edge => edge.kind === kind).forEach(edge => {
+          const source = byDid.get(edge.source);
+          const target = byDid.get(edge.target);
+          if (!source || !target) return;
+          x.push(source.x, target.x, null);
+          y.push(source.y, target.y, null);
+          z.push(source.z, target.z, null);
+        });
+        const colors = { follow: '#4b5563', repost: '#f59e0b', reply: '#38bdf8' };
+        traces.push({
+          type: 'scatter3d', mode: 'lines', x, y, z,
+          line: { color: colors[kind], width: kind === 'follow' ? 2 : 4 },
+          hoverinfo: 'none', name: kind,
+        });
+      });
+      traces.push({
+        type: 'scatter3d', mode: 'markers',
+        x: nodes.map(node => node.x), y: nodes.map(node => node.y), z: nodes.map(node => node.z),
+        customdata: nodes.map(node => node.did),
+        text: nodes.map(node => node.display_name || node.handle || node.did),
+        hovertemplate: '%{text}<extra></extra>',
+        marker: {
+          size: nodes.map(node => 5 + Math.min(14, (node.metrics.degree || 0) * 1.5)),
+          color: nodes.map(node => communityColor(node.community)),
+          opacity: 0.92,
+          line: { color: nodes.map(node => node.is_seed ? '#ffffff' : 'rgba(0,0,0,0)'), width: 2 },
+        },
+        name: 'comptes',
+      });
+      const layout = {
+        margin: { l: 0, r: 0, b: 0, t: 0 },
+        paper_bgcolor: '#0f1115', plot_bgcolor: '#0f1115',
+        font: { color: '#e7e9ee' },
+        legend: { orientation: 'h' },
+        scene: {
+          xaxis: { visible: false }, yaxis: { visible: false }, zaxis: { visible: false },
+          bgcolor: '#0f1115',
+          camera: { eye: { x: 1.5, y: 1.5, z: 1.2 } },
+        },
+      };
+      Plotly.newPlot('graph', traces, layout, { responsive: true, displaylogo: false });
+      document.getElementById('graph').on('plotly_click', event => {
+        const point = event.points && event.points[0];
+        if (point && point.customdata) showNode(point.customdata);
+      });
+    }
+
+    load().catch(error => {
+      health.textContent = `Erreur : ${error}`;
+    });
+  </script>
+</body>
+</html>
