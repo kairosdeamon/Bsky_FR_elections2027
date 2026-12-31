@@ -44,7 +44,8 @@ La CI ne dépend **ni de l’API Bluesky ni de l’API Mistral** : les appels ex
 - la collecte par lots **reconstruit le corpus** à chaque passage sur une fenêtre relative à la date de collecte ;
 - la collecte temps réel ne couvre que les **posts nouveaux des seeds** (pas leurs follows ni leurs reposts) ;
 - il n’existe pas encore de **contrôles d’intégrité SQL automatisés** (invariants et seuils du type `check-quality`) : les volumes et la cohérence sont vérifiés par les tests et la lecture des runs, pas par des invariants de base — c’est une piste d’itération ;
-- les données sont **publiques** et la période est relative : les résultats décrivent la collecte, pas l’opinion générale.
+- les données sont **publiques** et la période est relative : les résultats décrivent la collecte, pas l’opinion générale ;
+- **couverture des seeds incomplète** : sur les 29 candidats déclarés à la présidentielle 2027 (liste Wikipédia, 2026-12-31), **19 n’ont pas de compte Bluesky vérifiable** — Asselineau, Becht, Dupont-Aignan, Durif, Kazib, Labib, Lalanne, Legrand, **Le Pen**, Lisnard, Markovic, Mathieu, Mikolajczak, Mlekuz, **Philippe**, Platret, **Retailleau**, Riner, Polony. Les handles trouvés étaient des **profils vides ou des homonymes** et n’ont pas été retenus ; la carte du graphe sous-représente donc ces personnalités.
 
 ---
 

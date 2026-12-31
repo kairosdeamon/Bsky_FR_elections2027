@@ -96,8 +96,8 @@ def upsert_node(cur, profile, seed=None):
     did = profile["did"]
     cur.execute(
         """
-        INSERT INTO nodes (did, handle, display_name, description, entity_type, party, role, is_seed, raw)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+        INSERT INTO nodes (did, handle, display_name, description, entity_type, party, role, linkedin, is_seed, raw)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
         ON CONFLICT (did) DO UPDATE SET
             handle = EXCLUDED.handle,
             display_name = EXCLUDED.display_name,
@@ -105,6 +105,7 @@ def upsert_node(cur, profile, seed=None):
             entity_type = COALESCE(EXCLUDED.entity_type, nodes.entity_type),
             party = COALESCE(EXCLUDED.party, nodes.party),
             role = COALESCE(EXCLUDED.role, nodes.role),
+            linkedin = COALESCE(EXCLUDED.linkedin, nodes.linkedin),
             is_seed = nodes.is_seed OR EXCLUDED.is_seed,
             raw = EXCLUDED.raw,
             updated_at = now()
@@ -117,6 +118,7 @@ def upsert_node(cur, profile, seed=None):
             (seed or {}).get("entity_type"),
             (seed or {}).get("party"),
             (seed or {}).get("role"),
+            (seed or {}).get("linkedin"),
             bool(seed),
             json.dumps(profile, ensure_ascii=False),
         ),

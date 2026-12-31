@@ -62,7 +62,16 @@ Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) démarre Post
 
 ## Comptes seed et vérification
 
-La liste est dans `seeds.json`. Les comptes sans compte Bluesky officiel vérifiable ont été exclus, ainsi que les comptes portant des labels d’imposture ou explicitement marqués non officiels. La liste documente les choix de curation ; elle peut être adaptée sans modifier le pipeline.
+La liste est dans `seeds.json`. Les comptes standards sont des comptes officiels présumés ; les comptes **imposteurs** (label Bluesky `impersonation`) et **non officiels** (officieux, parodiques ou non identifiables) sont **conservés** avec `role = impersonator` ou `non_official` : ils sont marqués d’une forme de nœud distincte dans le graphe (croix rouge / losange orange), isolables via la vue **Impersonators** du frontend, et commentés dans [docs/methodologie.md](docs/methodologie.md).
+
+**Vérification du 2026-12-31** (API publique `getProfile`) :
+
+- **5 ajouts standards** : Manuel Bompard (`mbompard.bsky.social`, vérifié), Olivier Faure (`olivierfaure.bsky.social`, vérifié), François Bayrou (`bayrou.bsky.social`), Mouvement démocrate (`mouvementdemocrate.bsky.social`, vérifié), Philippe Poutou (`philippe-poutou.bsky.social`) ;
+- **9 comptes marqués** : 2 `impersonator` (`manuelbompard`, `philippepoutou` — label Bluesky) et 7 `non_official` (`ep2027` officieux, `rnationaloff` « Compte non officiel », `lesrepublicains`, `horizons`, `brunoretailleau`, `renaissance` parodique, `npa` — profils vides ou non identifiables) ;
+- **LinkedIn** renseigné pour 11 représentants (profils publics trouvés par recherche web) ; non trouvé pour Fabien Roussel et Nathalie Arthaud ;
+- **Balayage des 29 candidats déclarés à la présidentielle 2027** (liste Wikipédia, 2026-12-31 ; LinkedIn inaccessible en lecture automatisée, découverte par recherche web + vérification `getProfile`) : 10 candidats ont un compte seed (les 8 initiaux + Éric Zemmour `eric-zemmour.bsky.social` et Dominique de Villepin `villepin.bsky.social`, compte miroir X, avec son groupe `avecvillepin.bsky.social`) ; un nouvel `impersonator` a été détecté (`ericzemmour.bsky.social`, label Bluesky) ; 19 candidats n’ont pas de compte Bluesky vérifiable (Asselineau, Becht, Dupont-Aignan, Durif, Kazib, Labib, Lalanne, Legrand, Le Pen, Lisnard, Markovic, Mathieu, Mikolajczak, Mlekuz, Philippe, Platret, Retailleau, Riner, Polony) ; handles trouvés mais profils vides ou homonymes non retenus.
+
+La vérification réseau ne fait pas partie des tests CI ; `tests/test_seeds.py` contrôle la structure, l’unicité des handles, les marqueurs `impersonator`/`non_official` et le format des URLs LinkedIn.
 
 ## Image de vérification
 
@@ -83,17 +92,20 @@ Le dépôt [ISCPIF/OpenPortability](https://github.com/ISCPIF/OpenPortability) e
 - collecte limitée aux données publiques, sans actions authentifiées ni messages privés ;
 - conservation des proxys explicitement documentés pour le sentiment et l’influence.
 
-## Base pour l’itération 1
+## Prochaines itérations DoD (ordre convenu)
 
-Le qualificateur LLM avec repli lexique et la collecte temps réel Jetstream sont en place. Reste pour cette itération :
+Le qualificateur LLM avec repli lexique (PR #4) et la collecte temps réel Jetstream (PR #5) sont livrés. Suite, dans l’ordre :
 
-- étendre et vérifier la liste des seeds candidats/campagnes/partis ;
-- ajouter des tests navigateur pour le zoom, la rotation et le clic sur un nœud ;
-- ajouter des fixtures de données pour des tests d’intégration sans appel externe.
+1. étendre et vérifier les seeds candidats/campagnes/partis (cette itération) ;
+2. tests navigateur : zoom, rotation, clic sur un nœud + écartement, timeline, dashboard indicateurs ;
+3. UI app : site, landing page graphe, page analyse « Politoscope », page méthode ;
+4. fixtures de données pour des tests d’intégration sans appel externe ;
+5. contrôles d’intégrité SQL `check-quality` inspirés de CLAIR.vote.
 
 ## Limites du prototype
 
 - Sans `MISTRAL_API_KEY`, le sentiment repose sur un **lexique français simple** ; les appels LLM sont cachés 24 h dans Redis et retombent sur ce lexique en cas d’échec.
 - La fidélité et l’interférence sont des **proxys** calculés sur les replies/reposts collectés.
 - La collecte est bornée par `--max-pages`, `--max-threads` et `--max-replies` pour rester légère.
-- Les données sont publiques et la période est relative à la date de collecte.
+- Les données sont publiques et la période est relative à la date de collecte ;
+- la couverture des seeds reste incomplète : **19 des 29 candidats déclarés** n’ont pas de compte Bluesky vérifiable (profils vides ou homonymes), listés dans [docs/qualite-et-limites.md](docs/qualite-et-limites.md#limites-assumées).
