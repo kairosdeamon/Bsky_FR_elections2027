@@ -87,6 +87,77 @@ def graph():
     return {"nodes": nodes, "edges": edges}
 
 
+@app.get("/api/indicators")
+def indicators():
+    with pg_cursor() as cur:
+        cur.execute("SELECT count(*) FROM nodes")
+        nodes = cur.fetchone()[0]
+        cur.execute("SELECT count(*) FROM nodes WHERE is_seed")
+        seeds = cur.fetchone()[0]
+        cur.execute("SELECT count(DISTINCT community) FROM nodes WHERE community IS NOT NULL")
+        communities = cur.fetchone()[0]
+        cur.execute("SELECT count(*) FROM nodes WHERE role IN ('impersonator', 'non_official')")
+        flagged = cur.fetchone()[0]
+        cur.execute("SELECT kind, count(*) FROM edges GROUP BY kind")
+        edges = {row[0]: row[1] for row in cur.fetchall()}
+        cur.execute(
+            """
+            SELECT count(*), coalesce(avg(sentiment_score), 0),
+                   count(*) FILTER (WHERE sentiment_label = 'positive'),
+                   count(*) FILTER (WHERE sentiment_label = 'negative'),
+                   count(*) FILTER (WHERE sentiment_label = 'neutral')
+            FROM posts
+            """
+        )
+        row = cur.fetchone()
+    return {
+        "nodes": nodes,
+        "seeds": seeds,
+        "communities": communities,
+        "flagged": flagged,
+        "edges": edges,
+        "posts": row[0],
+        "sentiment_avg": row[1],
+        "positive": row[2],
+        "negative": row[3],
+        "neutral": row[4],
+    }
+
+
+@app.get("/api/sankey")
+def sankey():
+    with pg_cursor() as cur:
+        cur.execute(
+            """
+            SELECT n.community, p.kind, count(*)
+            FROM posts p JOIN nodes n ON n.did = p.did
+            WHERE n.community IS NOT NULL
+            GROUP BY n.community, p.kind
+            """
+        )
+        post_rows = cur.fetchall()
+        cur.execute(
+            """
+            SELECT n.community, count(*)
+            FROM edges e JOIN nodes n ON n.did = e.source_did
+            WHERE e.kind = 'repost' AND n.community IS NOT NULL
+            GROUP BY n.community
+            """
+        )
+        repost_rows = cur.fetchall()
+    communities = sorted({row[0] for row in post_rows} | {row[0] for row in repost_rows})
+    index = {community: position for position, community in enumerate(communities)}
+    labels = [f"Communauté {community}" for community in communities] + ["Posts", "Commentaires", "Reposts"]
+    links = []
+    for community, kind, count in post_rows:
+        target = {"post": len(communities), "comment": len(communities) + 1}.get(kind)
+        if target is not None:
+            links.append({"source": index[community], "target": target, "value": count})
+    for community, count in repost_rows:
+        links.append({"source": index[community], "target": len(communities) + 2, "value": count})
+    return {"labels": labels, "links": links}
+
+
 @app.get("/api/nodes/{did}")
 def node_detail(did: str):
     with pg_cursor() as cur:

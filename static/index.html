@@ -15,7 +15,13 @@
     .view-btn { background: #272b33; color: #e7e9ee; border: 1px solid #3a4150; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; text-decoration: none; }
     .view-btn.active { background: #7db7ff; color: #0f1115; }
     main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr); height: calc(100vh - 49px); }
-    #graph { min-height: 500px; }
+    #views { min-height: 500px; }
+    #graph, #timeline { height: 100%; min-height: 500px; }
+    #indicators { padding: 16px; overflow-y: auto; height: 100%; }
+    .indicator-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+    .indicator-card { background: #14171d; border: 1px solid #272b33; border-radius: 8px; padding: 12px; }
+    .indicator-card .value { font-size: 24px; font-weight: 700; }
+    .indicator-card .label { color: #9aa3b2; font-size: 12px; }
     #panel { border-left: 1px solid #272b33; padding: 16px; overflow-y: auto; background: #14171d; }
     #panel h2 { font-size: 18px; margin: 0 0 4px; }
     #panel h3 { font-size: 14px; margin: 18px 0 6px; }
@@ -38,11 +44,17 @@
     <span id="health" class="muted">chargement…</span>
     <span style="flex: 1"></span>
     <button id="view-full" class="view-btn active">Graphe complet</button>
-    <button id="view-imp" class="view-btn">Impersonators</button>
+    <button id="view-untrusted" class="view-btn">Untrusted profils</button>
+    <button id="view-timeline" class="view-btn">Timeline</button>
+    <button id="view-indicators" class="view-btn">Indicateurs</button>
     <a class="view-btn" href="https://github.com/kairosdeamon/Bsky_FR_elections2027/blob/main/docs/methodologie.md" target="_blank" rel="noopener noreferrer">Méthodologie</a>
   </header>
   <main>
-    <div id="graph"></div>
+    <div id="views">
+      <div id="graph"></div>
+      <div id="timeline" style="display: none"></div>
+      <div id="indicators" style="display: none"></div>
+    </div>
     <aside id="panel">
       <p class="empty">Cliquez sur un nœud pour afficher le profil, le sentiment, l’influence et les contenus.</p>
     </aside>
@@ -208,20 +220,69 @@
     }
 
     function renderGraph(view) {
-      let nodes = graphData.nodes;
-      let edges = graphData.edges;
-      if (view === 'impersonators') {
-        nodes = nodes.filter(isFlagged);
-        const dids = new Set(nodes.map(node => node.did));
-        edges = edges.filter(edge => dids.has(edge.source) && dids.has(edge.target));
-      }
-      Plotly.react('graph', buildTraces(nodes, edges), layout, { responsive: true, displaylogo: false });
+      const nodes = view === 'untrusted'
+        ? graphData.nodes.filter(isFlagged)
+        : graphData.nodes.filter(node => !isFlagged(node));
+      Plotly.react('graph', buildTraces(nodes, graphData.edges), layout, { responsive: true, displaylogo: false });
     }
 
+    let sankeyData = { labels: [], links: [] };
+    let indicatorsData = {};
+
     function setView(view) {
-      document.getElementById('view-full').classList.toggle('active', view === 'full');
-      document.getElementById('view-imp').classList.toggle('active', view === 'impersonators');
-      renderGraph(view);
+      const isGraph = view === 'full' || view === 'untrusted';
+      document.getElementById('graph').style.display = isGraph ? '' : 'none';
+      document.getElementById('timeline').style.display = view === 'timeline' ? '' : 'none';
+      document.getElementById('indicators').style.display = view === 'indicators' ? '' : 'none';
+      ['full', 'untrusted', 'timeline', 'indicators'].forEach(name => {
+        document.getElementById(`view-${name}`).classList.toggle('active', name === view);
+      });
+      if (isGraph) renderGraph(view);
+      if (view === 'timeline') renderSankey();
+      if (view === 'indicators') renderIndicators();
+    }
+
+    function renderSankey() {
+      Plotly.react('timeline', [{
+        type: 'sankey',
+        orientation: 'h',
+        node: { label: sankeyData.labels, pad: 15, thickness: 20, color: '#7db7ff' },
+        link: {
+          source: sankeyData.links.map(link => link.source),
+          target: sankeyData.links.map(link => link.target),
+          value: sankeyData.links.map(link => link.value),
+          color: 'rgba(125, 183, 255, 0.25)',
+        },
+      }], {
+        margin: { l: 0, r: 0, b: 0, t: 0 },
+        paper_bgcolor: '#0f1115', plot_bgcolor: '#0f1115',
+        font: { color: '#e7e9ee' },
+      }, { responsive: true, displaylogo: false });
+    }
+
+    function renderIndicators() {
+      const container = document.getElementById('indicators');
+      container.replaceChildren();
+      const grid = el('div', undefined, 'indicator-grid');
+      const edges = indicatorsData.edges || {};
+      const cards = [
+        ['Nœuds', indicatorsData.nodes ?? 0],
+        ['Seeds', indicatorsData.seeds ?? 0],
+        ['Communautés', indicatorsData.communities ?? 0],
+        ['Contents', indicatorsData.posts ?? 0],
+        ['Interactions', Object.values(edges).reduce((sum, value) => sum + value, 0)],
+        ['Sentiment moyen', Number(indicatorsData.sentiment_avg || 0).toFixed(2)],
+        ['Positive / négative / neutre', `${indicatorsData.positive || 0} / ${indicatorsData.negative || 0} / ${indicatorsData.neutral || 0}`],
+        ['Imposteurs & non-officiels', indicatorsData.flagged ?? 0],
+      ];
+      cards.forEach(([label, value]) => {
+        const card = el('div', undefined, 'indicator-card');
+        card.appendChild(el('div', String(value), 'value'));
+        card.appendChild(el('div', label, 'label'));
+        grid.appendChild(card);
+      });
+      container.appendChild(grid);
+      container.appendChild(el('p', Object.entries(edges).map(([kind, count]) => `${kind} : ${count}`).join(' · '), 'muted'));
     }
 
     async function load() {
@@ -229,13 +290,21 @@
       const healthData = await healthResponse.json();
       health.textContent = Object.entries(healthData).map(([key, value]) => `${key}: ${value}`).join(' · ');
       graphData = await graphResponse.json();
-      Plotly.newPlot('graph', buildTraces(graphData.nodes, graphData.edges), layout, { responsive: true, displaylogo: false });
+      const trustedNodes = graphData.nodes.filter(node => !isFlagged(node));
+      Plotly.newPlot('graph', buildTraces(trustedNodes, graphData.edges), layout, { responsive: true, displaylogo: false });
       document.getElementById('graph').on('plotly_click', event => {
         const point = event.points && event.points[0];
         if (point && point.customdata) showNode(point.customdata);
       });
       document.getElementById('view-full').onclick = () => setView('full');
-      document.getElementById('view-imp').onclick = () => setView('impersonators');
+      document.getElementById('view-untrusted').onclick = () => setView('untrusted');
+      document.getElementById('view-timeline').onclick = () => setView('timeline');
+      document.getElementById('view-indicators').onclick = () => setView('indicators');
+      const [sankeyResponse, indicatorsResponse] = await Promise.all([fetch('/api/sankey'), fetch('/api/indicators')]);
+      sankeyData = await sankeyResponse.json();
+      indicatorsData = await indicatorsResponse.json();
+      renderSankey();
+      renderIndicators();
     }
 
     load().catch(error => {

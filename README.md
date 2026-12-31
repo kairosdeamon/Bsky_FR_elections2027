@@ -23,7 +23,7 @@ La méthodologie détaillée (principes, sources, collectes, analyse, qualité e
 - **Sentiment** : qualificateur LLM Mistral (`sentiment.py`) derrière l’interface existante. Sans `MISTRAL_API_KEY`, ou en cas d’échec API, repli automatique sur le lexique `analysis.sentiment_fr`. La source (`llm` ou `lexicon`) est stockée dans `posts.sentiment_source` et exposée par l’API. Modèle configurable via `MISTRAL_MODEL` (défaut `mistral-small-latest`).
 - **Neo4j** : graphe des comptes et interactions.
 - **Communautés** : Louvain via NetworkX, positions 3D par layout spring.
-- **Frontend** : Plotly 3D, clic sur un nœud, panneau latéral avec contenu intégral.
+- **Frontend** : Plotly 3D, clic sur un nœud, panneau latéral avec contenu intégral. Le **Graphe complet** n’affiche que les **profils de confiance** ; la vue **Untrusted profils** isole les imposteurs/non-officiels. Vues **Timeline** (Sankey des volumes posts/commentaires/reposts par communauté sur toute la période collectée) et **Indicateurs**.
 
 ## Installation locale
 
@@ -55,6 +55,16 @@ python -m pytest -q
 ```
 
 Les tests unitaires couvrent le sentiment et les métriques de communauté. Les tests de smoke couvrent la santé des services et l’API avec les conteneurs démarrés.
+
+Tests navigateur (frontend contre API mockée à fixtures, Chromium via Playwright) :
+
+```bash
+pip install -r tests/browser/requirements.txt
+python -m playwright install chromium
+BROWSER_TESTS=1 python -m pytest tests/browser -q
+```
+
+Ils couvrent le rendu du graphe, la rotation, le zoom, le survol et le clic sur un nœud, le filtrage des profils de confiance, la vue Untrusted profils, l’écartement des nœuds, le Sankey des volumes par communauté et le dashboard indicateurs. Ils sont ignorés par la CI classique. Limite connue : sous Chromium automatisé (SwiftShader), l’émission `plotly_click` ne se déclenche pas avec les événements CDP ; le test du clic émet donc l’événement Plotly pour valider le câblage clic → panneau, et le test de survol réel valide le picking 3D.
 
 ## CI
 
