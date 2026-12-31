@@ -9,7 +9,14 @@ import networkx as nx
 import requests
 
 from analysis import build_graph, community_metrics, layout_graph, sentiment_fr
-from db import init_db, neo4j_driver, pg_cursor, redis_client
+from db import (
+    finish_collection_run,
+    init_db,
+    neo4j_driver,
+    pg_cursor,
+    redis_client,
+    start_collection_run,
+)
 
 API_BASE = "https://public.api.bsky.app/xrpc/"
 QUEUE_KEY = "politoscope:queue:sentiment"
@@ -52,12 +59,18 @@ class BlueskyClient:
         cached = self.cache.get(key)
         if cached:
             return json.loads(cached)
-        response = self.session.get(API_BASE + endpoint, params=params, timeout=30)
-        response.raise_for_status()
-        data = response.json()
-        self.cache.setex(key, ttl, json.dumps(data))
-        time.sleep(0.05)
-        return data
+        for attempt in range(3):
+            try:
+                response = self.session.get(API_BASE + endpoint, params=params, timeout=30)
+                response.raise_for_status()
+                data = response.json()
+                self.cache.setex(key, ttl, json.dumps(data))
+                time.sleep(0.05)
+                return data
+            except requests.RequestException:
+                if attempt == 2:
+                    raise
+                time.sleep(2**attempt)
 
     def profile(self, actor):
         return self.get("app.bsky.actor.getProfile", {"actor": actor})
@@ -322,7 +335,7 @@ def analyse_and_store(cur, driver, nodes, edges):
             ).consume()
 
 
-def collect(days=14, max_pages=10, max_threads=20, max_replies=50):
+def _collect(days=14, max_pages=10, max_threads=20, max_replies=50):
     init_db()
     seeds = json.loads(Path(__file__).with_name("seeds.json").read_text(encoding="utf-8"))
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
@@ -368,6 +381,18 @@ def collect(days=14, max_pages=10, max_threads=20, max_replies=50):
         cur.execute("SELECT count(*) FROM posts")
         stats["contents"] = cur.fetchone()[0]
     print(json.dumps(stats, ensure_ascii=False, indent=2))
+    return stats
+
+
+def collect(days=14, max_pages=10, max_threads=20, max_replies=50):
+    run_id = start_collection_run(days)
+    try:
+        stats = _collect(days, max_pages, max_threads, max_replies)
+    except Exception as exc:
+        finish_collection_run(run_id, "failed", error=str(exc))
+        raise
+    finish_collection_run(run_id, "completed", stats)
+    return stats
 
 
 def main():
