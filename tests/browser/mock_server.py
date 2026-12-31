@@ -1,0 +1,189 @@
+"""Serveur HTTP mocké pour les tests navigateur : sert le frontend et des API
+avec des fixtures déterministes, sans PostgreSQL/Redis/Neo4j."""
+
+import json
+from collections import defaultdict
+from datetime import date, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote
+
+ROOT = Path(__file__).parent.parent.parent
+
+NODES = [
+    {"did": "did:plc:alice", "handle": "alice.bsky.social", "display_name": "Alice Candidate", "entity_type": "person", "party": "Parti A", "role": "candidat", "is_seed": True, "community": 0, "linkedin": "https://www.linkedin.com/in/alice"},
+    {"did": "did:plc:bob", "handle": "bob.bsky.social", "display_name": "Bob Parti", "entity_type": "organization", "party": "Parti B", "role": "parti", "is_seed": True, "community": 1},
+    {"did": "did:plc:carol", "handle": "carol.bsky.social", "display_name": "Carol Candidate", "entity_type": "person", "party": "Parti A", "role": "candidat", "is_seed": True, "community": 0},
+    {"did": "did:plc:dave", "handle": "dave.bsky.social", "display_name": "Dave Parti", "entity_type": "organization", "party": "Parti C", "role": "parti", "is_seed": True, "community": 2},
+    {"did": "did:plc:erin", "handle": "erin.bsky.social", "display_name": "Erin Impostor", "entity_type": "person", "party": "Parti A", "role": "impersonator", "is_seed": True, "community": 0},
+    {"did": "did:plc:frank", "handle": "frank.bsky.social", "display_name": "Frank Officieux", "entity_type": "organization", "party": "Parti B", "role": "non_official", "is_seed": True, "community": 1},
+    {"did": "did:plc:gina", "handle": "gina.bsky.social", "display_name": "Gina", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 0},
+    {"did": "did:plc:henry", "handle": "henry.bsky.social", "display_name": "Henry", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 1},
+    {"did": "did:plc:iris", "handle": "iris.bsky.social", "display_name": "Iris", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 2},
+    {"did": "did:plc:jack", "handle": "jack.bsky.social", "display_name": "Jack", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 0},
+    {"did": "did:plc:kate", "handle": "kate.bsky.social", "display_name": "Kate", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 1},
+    {"did": "did:plc:liam", "handle": "liam.bsky.social", "display_name": "Liam", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 2},
+]
+
+POSITIONS = [
+    (1.5, 0.0, 0.0), (-1.5, 0.0, 0.0), (0.0, 1.5, 0.0), (0.0, -1.5, 0.0),
+    (0.0, 0.0, 1.5), (0.0, 0.0, -1.5), (1.0, 1.0, 1.0), (-1.0, 1.0, -1.0),
+    (1.0, -1.0, -1.0), (-1.0, -1.0, 1.0), (0.7, 0.7, -0.7), (-0.7, -0.7, 0.7),
+]
+for node, position in zip(NODES, POSITIONS):
+    node["x"], node["y"], node["z"] = position
+    node["metrics"] = {"degree": 3, "centrality": 0.2, "loyalty": 0.5, "interference": 0.5}
+    node["description"] = f"Profil de test de {node['display_name']}."
+
+EDGES = [
+    {"source": "did:plc:alice", "target": "did:plc:bob", "kind": "follow", "ref": "did:plc:bob"},
+    {"source": "did:plc:carol", "target": "did:plc:alice", "kind": "reply", "ref": "at://did:plc:carol/app.bsky.feed.post/1"},
+    {"source": "did:plc:dave", "target": "did:plc:alice", "kind": "repost", "ref": "at://did:plc:dave/app.bsky.feed.post/2"},
+    {"source": "did:plc:erin", "target": "did:plc:carol", "kind": "reply", "ref": "at://did:plc:erin/app.bsky.feed.post/3"},
+    {"source": "did:plc:frank", "target": "did:plc:bob", "kind": "follow", "ref": "did:plc:bob"},
+    {"source": "did:plc:gina", "target": "did:plc:alice", "kind": "follow", "ref": "did:plc:alice"},
+    {"source": "did:plc:henry", "target": "did:plc:bob", "kind": "reply", "ref": "at://did:plc:henry/app.bsky.feed.post/4"},
+    {"source": "did:plc:iris", "target": "did:plc:dave", "kind": "repost", "ref": "at://did:plc:iris/app.bsky.feed.post/5"},
+    {"source": "did:plc:jack", "target": "did:plc:carol", "kind": "follow", "ref": "did:plc:carol"},
+    {"source": "did:plc:kate", "target": "did:plc:frank", "kind": "reply", "ref": "at://did:plc:kate/app.bsky.feed.post/6"},
+]
+
+TEXTS = [
+    "Quelle belle victoire pour la démocratie !", "Une fausse info et une crise dangereux",
+    "Bonjour tout le monde", "Excellent jour de victoire", "Une attaque injuste",
+    "Je suis optimiste pour 2027", "Déception après ce débat", "Bravo pour ce résultat",
+]
+
+POSTS = []
+start = date(2026, 12, 20)
+for index in range(24):
+    day = start + timedelta(days=index % 10)
+    kind = "comment" if index % 3 == 0 else "post"
+    label = ["positive", "negative", "neutral"][index % 3]
+    score = {"positive": 0.8, "negative": -0.6, "neutral": 0.0}[label]
+    POSTS.append({
+        "uri": f"at://did:plc:alice/app.bsky.feed.post/{index}",
+        "did": ["did:plc:alice", "did:plc:carol", "did:plc:bob"][index % 3],
+        "handle": ["alice.bsky.social", "carol.bsky.social", "bob.bsky.social"][index % 3],
+        "created_at": f"{day.isoformat()}T10:00:00+00:00",
+        "kind": kind,
+        "text": TEXTS[index % len(TEXTS)],
+        "sentiment_label": label,
+        "sentiment_score": score,
+        "sentiment_source": "lexicon",
+        "link_url": None,
+        "parent_uri": None,
+    })
+
+
+def timeline_rows():
+    days = defaultdict(list)
+    for post in POSTS:
+        days[post["created_at"][:10]].append(post)
+    rows = []
+    for day in sorted(days):
+        items = days[day]
+        comments = sum(1 for item in items if item["kind"] == "comment")
+        avg = sum(item["sentiment_score"] for item in items) / len(items)
+        rows.append({"date": day, "posts": len(items) - comments, "comments": comments, "avg_sentiment": round(avg, 4)})
+    return rows
+
+
+def indicator_row():
+    labels = defaultdict(int)
+    for post in POSTS:
+        labels[post["sentiment_label"]] += 1
+    edges = defaultdict(int)
+    for edge in EDGES:
+        edges[edge["kind"]] += 1
+    return {
+        "nodes": len(NODES),
+        "seeds": sum(1 for node in NODES if node["is_seed"]),
+        "communities": len({node["community"] for node in NODES}),
+        "flagged": sum(1 for node in NODES if node["role"] in {"impersonator", "non_official"}),
+        "edges": dict(edges),
+        "posts": len(POSTS),
+        "sentiment_avg": round(sum(post["sentiment_score"] for post in POSTS) / len(POSTS), 4),
+        "positive": labels["positive"],
+        "negative": labels["negative"],
+        "neutral": labels["neutral"],
+    }
+
+
+def node_detail(did):
+    node = next((item for item in NODES if item["did"] == did), None)
+    if node is None:
+        return None
+    posts = [post for post in POSTS if post["did"] == did and post["kind"] == "post"]
+    comments = [post for post in POSTS if post["did"] == did and post["kind"] == "comment"]
+    labels = defaultdict(int)
+    for post in POSTS:
+        if post["did"] == did:
+            labels[post["sentiment_label"]] += 1
+    scores = [post["sentiment_score"] for post in POSTS if post["did"] == did]
+    return {
+        "node": node,
+        "activity": {"post": len(posts), "comment": len(comments), "repost": 1, "follow": 1, "replies_received": 2},
+        "sentiment": {
+            "average": round(sum(scores) / len(scores), 4) if scores else 0,
+            "positive": labels["positive"], "negative": labels["negative"], "neutral": labels["neutral"],
+        },
+        "posts": posts,
+        "comments": comments,
+        "replies": [],
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send_json(self, payload, status=200):
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_file(self, path, content_type):
+        body = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = unquote(self.path.split("?", 1)[0])
+        if path == "/":
+            self.send_file(ROOT / "static" / "index.html", "text/html; charset=utf-8")
+        elif path == "/static/plotly-2.35.2.min.js":
+            self.send_file(ROOT / "static" / "plotly-2.35.2.min.js", "application/javascript")
+        elif path == "/api/health":
+            self.send_json({"postgresql": "ok", "redis": "ok", "neo4j": "ok"})
+        elif path == "/api/graph":
+            self.send_json({"nodes": NODES, "edges": EDGES})
+        elif path == "/api/timeline":
+            self.send_json(timeline_rows())
+        elif path == "/api/indicators":
+            self.send_json(indicator_row())
+        elif path.startswith("/api/nodes/"):
+            did = path[len("/api/nodes/"):]
+            detail = node_detail(did)
+            if detail is None:
+                self.send_json({"detail": "Node not found"}, status=404)
+            else:
+                self.send_json(detail)
+        else:
+            self.send_json({"detail": "Not found"}, status=404)
+
+
+def create_server(port=0):
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+if __name__ == "__main__":
+    server = create_server(port=8765)
+    print("Mock server on http://127.0.0.1:8765")
+    server.serve_forever()

@@ -87,6 +87,68 @@ def graph():
     return {"nodes": nodes, "edges": edges}
 
 
+@app.get("/api/indicators")
+def indicators():
+    with pg_cursor() as cur:
+        cur.execute("SELECT count(*) FROM nodes")
+        nodes = cur.fetchone()[0]
+        cur.execute("SELECT count(*) FROM nodes WHERE is_seed")
+        seeds = cur.fetchone()[0]
+        cur.execute("SELECT count(DISTINCT community) FROM nodes WHERE community IS NOT NULL")
+        communities = cur.fetchone()[0]
+        cur.execute("SELECT count(*) FROM nodes WHERE role IN ('impersonator', 'non_official')")
+        flagged = cur.fetchone()[0]
+        cur.execute("SELECT kind, count(*) FROM edges GROUP BY kind")
+        edges = {row[0]: row[1] for row in cur.fetchall()}
+        cur.execute(
+            """
+            SELECT count(*), coalesce(avg(sentiment_score), 0),
+                   count(*) FILTER (WHERE sentiment_label = 'positive'),
+                   count(*) FILTER (WHERE sentiment_label = 'negative'),
+                   count(*) FILTER (WHERE sentiment_label = 'neutral')
+            FROM posts
+            """
+        )
+        row = cur.fetchone()
+    return {
+        "nodes": nodes,
+        "seeds": seeds,
+        "communities": communities,
+        "flagged": flagged,
+        "edges": edges,
+        "posts": row[0],
+        "sentiment_avg": row[1],
+        "positive": row[2],
+        "negative": row[3],
+        "neutral": row[4],
+    }
+
+
+@app.get("/api/timeline")
+def timeline():
+    with pg_cursor() as cur:
+        cur.execute(
+            """
+            SELECT date_trunc('day', created_at)::date AS day,
+                   count(*) AS total,
+                   count(*) FILTER (WHERE kind = 'comment') AS comments,
+                   coalesce(avg(sentiment_score), 0) AS avg_sentiment
+            FROM posts
+            GROUP BY day ORDER BY day
+            """
+        )
+        rows = cur.fetchall()
+    return [
+        {
+            "date": str(row[0]),
+            "posts": row[1] - row[2],
+            "comments": row[2],
+            "avg_sentiment": row[3],
+        }
+        for row in rows
+    ]
+
+
 @app.get("/api/nodes/{did}")
 def node_detail(did: str):
     with pg_cursor() as cur:

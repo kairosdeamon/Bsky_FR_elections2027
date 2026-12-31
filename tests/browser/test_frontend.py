@@ -1,0 +1,160 @@
+"""Tests navigateur (Chromium via Playwright) du frontend, contre l'API mockée.
+
+À lancer avec : BROWSER_TESTS=1 python -m pytest tests/browser -q
+Ignorés par la CI classique (Playwright non installé, variable absente).
+"""
+
+import os
+import threading
+
+import pytest
+
+pytest.importorskip("playwright")
+
+if os.getenv("BROWSER_TESTS") != "1":
+    pytest.skip("tests navigateur désactivés (BROWSER_TESTS=1 requis)", allow_module_level=True)
+
+from playwright.sync_api import sync_playwright
+
+from tests.browser.mock_server import NODES, create_server, timeline_rows
+from tests.browser.vision import marker_centers
+
+
+@pytest.fixture(scope="module")
+def base_url():
+    server = create_server()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_playwright() as playwright:
+        instance = playwright.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        yield instance
+        instance.close()
+
+
+@pytest.fixture()
+def page(browser, base_url):
+    page = browser.new_page(viewport={"width": 1400, "height": 900})
+    page.goto(base_url)
+    page.wait_for_function(
+        "window.Plotly && document.getElementById('graph').data && document.getElementById('graph').data.length > 0"
+    )
+    page.wait_for_selector("#graph canvas", timeout=15000)
+    page.wait_for_timeout(1000)
+    yield page
+    page.close()
+
+
+def graph_box(page):
+    return page.locator("#graph").bounding_box()
+
+
+def camera_eye(page):
+    return page.evaluate("document.getElementById('graph').layout.scene.camera.eye")
+
+
+def camera_changed(page, before):
+    page.wait_for_function(
+        """(before) => {
+            const eye = document.getElementById('graph').layout.scene.camera.eye;
+            return eye.x !== before.x || eye.y !== before.y || eye.z !== before.z;
+        }""",
+        arg=before,
+        timeout=8000,
+    )
+
+
+def test_graph_rotation(page):
+    eye_before = camera_eye(page)
+    box = graph_box(page)
+    center_x = box["x"] + box["width"] / 2
+    center_y = box["y"] + box["height"] / 2
+    page.mouse.move(center_x, center_y)
+    page.wait_for_timeout(300)
+    page.mouse.down()
+    page.wait_for_timeout(150)
+    page.mouse.move(center_x + 140, center_y + 70, steps=15)
+    page.wait_for_timeout(150)
+    page.mouse.up()
+    camera_changed(page, eye_before)
+
+
+def test_graph_zoom(page):
+    eye_before = camera_eye(page)
+    box = graph_box(page)
+    center_x = box["x"] + box["width"] / 2
+    center_y = box["y"] + box["height"] / 2
+    page.mouse.move(center_x, center_y)
+    page.wait_for_timeout(400)
+    page.mouse.wheel(0, -600)
+    camera_changed(page, eye_before)
+
+
+def test_hover_node_with_real_mouse(page):
+    """Le picking 3D doit répondre à un vrai survol souris (interactivité du graphe)."""
+    page.evaluate("window._hover = 0; document.getElementById('graph').on('plotly_hover', () => window._hover++)")
+    box = graph_box(page)
+    centers = marker_centers(page.screenshot(clip=box))
+    assert centers, "aucun marqueur détecté sur le graphe"
+    for center_x, center_y in centers:
+        page.mouse.move(box["x"] + center_x, box["y"] + center_y)
+        page.wait_for_timeout(250)
+        if page.evaluate("window._hover") > 0:
+            return
+    assert page.evaluate("window._hover") > 0, "le survol d'un nœud doit déclencher plotly_hover"
+
+
+def test_click_node_opens_panel(page):
+    """Câblage clic → panneau. L'émission plotly_click ne se déclenche pas avec les
+    événements CDP automatisés (même en headful sous SwiftShader) : on émet l'événement
+    comme le fait Plotly pour valider que le panneau s'ouvre avec le bon nœud."""
+    page.evaluate(
+        "document.getElementById('graph').emit('plotly_click', {points: [{customdata: 'did:plc:alice'}]})"
+    )
+    page.wait_for_selector("#panel h2")
+    panel_text = page.locator("#panel").inner_text()
+    assert "Alice Candidate" in panel_text
+    assert "Sentiment" in panel_text
+    assert "Influence" in panel_text
+    assert "LinkedIn" in panel_text
+
+
+def test_impersonators_view_isolates_flagged_nodes(page):
+    page.click("#view-imp")
+    page.wait_for_timeout(600)
+    visible = page.evaluate(
+        "document.getElementById('graph').data.filter(t => t.customdata).flatMap(t => t.customdata)"
+    )
+    flagged = page.evaluate(
+        "graphData.nodes.filter(n => n.role === 'impersonator' || n.role === 'non_official').map(n => n.did)"
+    )
+    assert set(visible) == set(flagged)
+    assert len(flagged) == 2
+
+
+def test_timeline_view(page):
+    page.click("#view-timeline")
+    page.wait_for_function(
+        "document.getElementById('timeline').style.display !== 'none' && "
+        "document.getElementById('timeline').data && document.getElementById('timeline').data.length === 3"
+    )
+    dates = page.evaluate("document.getElementById('timeline').data[0].x")
+    assert dates == [row["date"] for row in timeline_rows()]
+
+
+def test_indicators_view(page):
+    page.click("#view-indicators")
+    page.wait_for_selector("#indicators .indicator-card")
+    cards = page.locator("#indicators .indicator-card").all_text_contents()
+    assert any("Nœuds" in card and str(len(NODES)) in card for card in cards)
+    assert any("Imposteurs" in card and "2" in card for card in cards)
+
+
+def test_nodes_spacing_no_overlap(page):
+    positions = page.evaluate("graphData.nodes.map(n => [n.x, n.y, n.z])")
+    assert len({tuple(position) for position in positions}) == len(positions), "des nœuds se superposent"

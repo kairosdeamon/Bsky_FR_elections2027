@@ -15,7 +15,13 @@
     .view-btn { background: #272b33; color: #e7e9ee; border: 1px solid #3a4150; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; text-decoration: none; }
     .view-btn.active { background: #7db7ff; color: #0f1115; }
     main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr); height: calc(100vh - 49px); }
-    #graph { min-height: 500px; }
+    #views { min-height: 500px; }
+    #graph, #timeline { height: 100%; min-height: 500px; }
+    #indicators { padding: 16px; overflow-y: auto; height: 100%; }
+    .indicator-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+    .indicator-card { background: #14171d; border: 1px solid #272b33; border-radius: 8px; padding: 12px; }
+    .indicator-card .value { font-size: 24px; font-weight: 700; }
+    .indicator-card .label { color: #9aa3b2; font-size: 12px; }
     #panel { border-left: 1px solid #272b33; padding: 16px; overflow-y: auto; background: #14171d; }
     #panel h2 { font-size: 18px; margin: 0 0 4px; }
     #panel h3 { font-size: 14px; margin: 18px 0 6px; }
@@ -39,10 +45,16 @@
     <span style="flex: 1"></span>
     <button id="view-full" class="view-btn active">Graphe complet</button>
     <button id="view-imp" class="view-btn">Impersonators</button>
+    <button id="view-timeline" class="view-btn">Timeline</button>
+    <button id="view-indicators" class="view-btn">Indicateurs</button>
     <a class="view-btn" href="https://github.com/kairosdeamon/Bsky_FR_elections2027/blob/main/docs/methodologie.md" target="_blank" rel="noopener noreferrer">Méthodologie</a>
   </header>
   <main>
-    <div id="graph"></div>
+    <div id="views">
+      <div id="graph"></div>
+      <div id="timeline" style="display: none"></div>
+      <div id="indicators" style="display: none"></div>
+    </div>
     <aside id="panel">
       <p class="empty">Cliquez sur un nœud pour afficher le profil, le sentiment, l’influence et les contenus.</p>
     </aside>
@@ -218,10 +230,64 @@
       Plotly.react('graph', buildTraces(nodes, edges), layout, { responsive: true, displaylogo: false });
     }
 
+    let timelineData = [];
+    let indicatorsData = {};
+
     function setView(view) {
-      document.getElementById('view-full').classList.toggle('active', view === 'full');
-      document.getElementById('view-imp').classList.toggle('active', view === 'impersonators');
-      renderGraph(view);
+      const isGraph = view === 'full' || view === 'impersonators';
+      document.getElementById('graph').style.display = isGraph ? '' : 'none';
+      document.getElementById('timeline').style.display = view === 'timeline' ? '' : 'none';
+      document.getElementById('indicators').style.display = view === 'indicators' ? '' : 'none';
+      ['full', 'imp', 'timeline', 'indicators'].forEach(name => {
+        const active = (name === 'full' && view === 'full') || (name === 'imp' && view === 'impersonators') ||
+          (name === 'timeline' && view === 'timeline') || (name === 'indicators' && view === 'indicators');
+        document.getElementById(`view-${name}`).classList.toggle('active', active);
+      });
+      if (isGraph) renderGraph(view);
+      if (view === 'timeline') renderTimeline();
+      if (view === 'indicators') renderIndicators();
+    }
+
+    function renderTimeline() {
+      const days = timelineData.map(item => item.date);
+      Plotly.react('timeline', [
+        { type: 'bar', x: days, y: timelineData.map(item => item.posts), name: 'posts' },
+        { type: 'bar', x: days, y: timelineData.map(item => item.comments), name: 'commentaires' },
+        { type: 'scatter', mode: 'lines+markers', x: days, y: timelineData.map(item => item.avg_sentiment), name: 'sentiment moyen', yaxis: 'y2' },
+      ], {
+        margin: { l: 40, r: 40, b: 40, t: 30 },
+        paper_bgcolor: '#0f1115', plot_bgcolor: '#0f1115',
+        font: { color: '#e7e9ee' },
+        legend: { orientation: 'h' },
+        barmode: 'stack',
+        yaxis: { title: 'contents' },
+        yaxis2: { overlaying: 'y', side: 'right', range: [-1, 1], title: 'sentiment' },
+      }, { responsive: true, displaylogo: false });
+    }
+
+    function renderIndicators() {
+      const container = document.getElementById('indicators');
+      container.replaceChildren();
+      const grid = el('div', undefined, 'indicator-grid');
+      const edges = indicatorsData.edges || {};
+      const cards = [
+        ['Nœuds', indicatorsData.nodes ?? 0],
+        ['Seeds', indicatorsData.seeds ?? 0],
+        ['Communautés', indicatorsData.communities ?? 0],
+        ['Contents', indicatorsData.posts ?? 0],
+        ['Interactions', Object.values(edges).reduce((sum, value) => sum + value, 0)],
+        ['Sentiment moyen', Number(indicatorsData.sentiment_avg || 0).toFixed(2)],
+        ['Positive / négative / neutre', `${indicatorsData.positive || 0} / ${indicatorsData.negative || 0} / ${indicatorsData.neutral || 0}`],
+        ['Imposteurs & non-officiels', indicatorsData.flagged ?? 0],
+      ];
+      cards.forEach(([label, value]) => {
+        const card = el('div', undefined, 'indicator-card');
+        card.appendChild(el('div', String(value), 'value'));
+        card.appendChild(el('div', label, 'label'));
+        grid.appendChild(card);
+      });
+      container.appendChild(grid);
+      container.appendChild(el('p', Object.entries(edges).map(([kind, count]) => `${kind} : ${count}`).join(' · '), 'muted'));
     }
 
     async function load() {
@@ -236,6 +302,13 @@
       });
       document.getElementById('view-full').onclick = () => setView('full');
       document.getElementById('view-imp').onclick = () => setView('impersonators');
+      document.getElementById('view-timeline').onclick = () => setView('timeline');
+      document.getElementById('view-indicators').onclick = () => setView('indicators');
+      const [timelineResponse, indicatorsResponse] = await Promise.all([fetch('/api/timeline'), fetch('/api/indicators')]);
+      timelineData = await timelineResponse.json();
+      indicatorsData = await indicatorsResponse.json();
+      renderTimeline();
+      renderIndicators();
     }
 
     load().catch(error => {
