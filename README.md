@@ -63,6 +63,15 @@ Régénérer l’image :
 python render_graph.py
 ```
 
+## Affinements DoD — OpenPortability
+
+Le dépôt [ISCPIF/OpenPortability](https://github.com/ISCPIF/OpenPortability) est archivé ; le projet continue sous le nom **GPS.social** sur GitLab IN2P3. Les raffinements retenus pour ce prototype sont limités à :
+
+- traçabilité des collections via la table `collection_runs` (période, statut, seeds, nœuds, interactions, contenus) ;
+- retries API avec backoff pour la collecte Bluesky ;
+- collecte limitée aux données publiques, sans actions authentifiées ni messages privés ;
+- conservation des proxys explicitement documentés pour le sentiment et l’influence.
+
 ## Base pour l’itération 1
 
 Cette version sert de socle pour la première itération :

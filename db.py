@@ -56,6 +56,21 @@ CREATE TABLE IF NOT EXISTS edges (
 CREATE INDEX IF NOT EXISTS posts_did_idx ON posts(did);
 CREATE INDEX IF NOT EXISTS posts_parent_idx ON posts(parent_uri);
 CREATE INDEX IF NOT EXISTS edges_target_idx ON edges(target_did);
+CREATE TABLE IF NOT EXISTS collection_runs (
+    id BIGSERIAL PRIMARY KEY,
+    started_at TIMESTAMPTZ DEFAULT now(),
+    finished_at TIMESTAMPTZ,
+    days INTEGER,
+    status TEXT DEFAULT 'running',
+    seeds INTEGER,
+    nodes INTEGER,
+    edges INTEGER,
+    contents INTEGER,
+    posts INTEGER,
+    reposts INTEGER,
+    comments INTEGER,
+    error TEXT
+);
 """
 
 
@@ -87,3 +102,47 @@ def init_db():
     with neo4j_driver() as driver:
         with driver.session() as session:
             session.run("RETURN 1").single()
+
+
+def start_collection_run(days):
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO collection_runs (days, status) VALUES (%s, 'running') RETURNING id",
+                (days,),
+            )
+            run_id = cur.fetchone()[0]
+        conn.commit()
+    return run_id
+
+
+def finish_collection_run(run_id, status, stats=None, error=None):
+    stats = stats or {}
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            if status == "completed":
+                cur.execute(
+                    """
+                    UPDATE collection_runs
+                    SET finished_at = now(), status = %s, seeds = %s, nodes = %s,
+                        edges = %s, contents = %s, posts = %s, reposts = %s, comments = %s
+                    WHERE id = %s
+                    """,
+                    (
+                        status,
+                        stats.get("seeds"),
+                        stats.get("nodes"),
+                        stats.get("edges"),
+                        stats.get("contents"),
+                        stats.get("posts"),
+                        stats.get("reposts"),
+                        stats.get("comments"),
+                        run_id,
+                    ),
+                )
+            else:
+                cur.execute(
+                    "UPDATE collection_runs SET finished_at = now(), status = %s, error = %s WHERE id = %s",
+                    (status, error, run_id),
+                )
+        conn.commit()
