@@ -29,5 +29,9 @@
   {"handle": "horizons.bsky.social", "name": "Horizons (profil vide)", "entity_type": "organization", "party": "Horizons", "role": "non_official", "note": "Profil vide, non identifiable."},
   {"handle": "brunoretailleau.bsky.social", "name": "Bruno Retailleau (profil vide)", "entity_type": "person", "party": "Les Républicains", "role": "non_official", "note": "Profil vide, non identifiable."},
   {"handle": "renaissance.bsky.social", "name": "renaissance", "entity_type": "organization", "party": "Renaissance", "role": "non_official", "note": "Profil parodique (« I'm obviously not Beyonce »)."},
-  {"handle": "npa.bsky.social", "name": "npa (profil vide)", "entity_type": "organization", "party": "Nouveau Parti anticapitaliste", "role": "non_official", "note": "Profil vide, non identifiable."}
+  {"handle": "npa.bsky.social", "name": "npa (profil vide)", "entity_type": "organization", "party": "Nouveau Parti anticapitaliste", "role": "non_official", "note": "Profil vide, non identifiable."},
+  {"handle": "eric-zemmour.bsky.social", "name": "Éric Zemmour", "entity_type": "person", "party": "Reconquête", "role": "candidat", "note": "Président de Reconquête ; label !hide ; ajouté lors du balayage des 29 candidats déclarés (2026-12-31)."},
+  {"handle": "ericzemmour.bsky.social", "name": "Éric Zemmour", "entity_type": "person", "party": "Reconquête", "role": "impersonator", "note": "Label Bluesky impersonation ; compte officiel : eric-zemmour.bsky.social."},
+  {"handle": "villepin.bsky.social", "name": "Dominique de Villepin 2027", "entity_type": "person", "party": "La France humaniste", "role": "candidat", "note": "Ancien Premier ministre ; compte miroir X auto-décrit, non vérifié Bluesky."},
+  {"handle": "avecvillepin.bsky.social", "name": "Avec Villepin", "entity_type": "organization", "party": "La France humaniste", "role": "campagne", "note": "Groupe de soutien à Dominique de Villepin (#Villepin2027)."}
 ]

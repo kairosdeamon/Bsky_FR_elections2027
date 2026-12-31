@@ -6,7 +6,7 @@ REQUIRED_FIELDS = {"handle", "name", "entity_type", "party", "role"}
 ENTITY_TYPES = {"person", "organization"}
 ROLE_VALUES = {"candidat", "campagne", "parti", "coalition", "media_seed", "impersonator", "non_official"}
 
-IMPERSONATORS = {"manuelbompard.bsky.social", "philippepoutou.bsky.social"}
+IMPERSONATORS = {"manuelbompard.bsky.social", "philippepoutou.bsky.social", "ericzemmour.bsky.social"}
 NON_OFFICIAL = {
     "ep2027.bsky.social",
     "rnationaloff.bsky.social",
@@ -44,6 +44,7 @@ def test_seeds_impersonators_marked():
         assert "impersonation" in seeds[handle]["note"]
     assert seeds["mbompard.bsky.social"]["role"] == "candidat"
     assert seeds["philippe-poutou.bsky.social"]["role"] == "candidat"
+    assert seeds["eric-zemmour.bsky.social"]["role"] == "candidat"
 
 
 def test_seeds_non_official_marked():
