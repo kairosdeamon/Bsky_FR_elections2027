@@ -16,5 +16,10 @@
   {"handle": "front-populaire.bsky.social", "name": "Nouveau Front Populaire", "entity_type": "organization", "party": "Nouveau Front Populaire", "role": "coalition"},
   {"handle": "pcf.bsky.social", "name": "Parti communiste français", "entity_type": "organization", "party": "Parti communiste français", "role": "parti"},
   {"handle": "generationecologie.bsky.social", "name": "Génération Écologie", "entity_type": "organization", "party": "Génération écologie", "role": "parti"},
-  {"handle": "loupepolitique.fr", "name": "Loupe Politique", "entity_type": "organization", "party": "Média / analyse électorale", "role": "media_seed"}
+  {"handle": "loupepolitique.fr", "name": "Loupe Politique", "entity_type": "organization", "party": "Média / analyse électorale", "role": "media_seed"},
+  {"handle": "mbompard.bsky.social", "name": "Manuel Bompard", "entity_type": "person", "party": "La France insoumise", "role": "candidat", "note": "Vérifié Bluesky (verifiedStatus=valid) le 2026-12-31 ; le handle manuelbompard.bsky.social porte un label impersonation et est exclu."},
+  {"handle": "olivierfaure.bsky.social", "name": "Olivier Faure", "entity_type": "person", "party": "Parti socialiste", "role": "candidat", "note": "Vérifié Bluesky (verifiedStatus=valid) le 2026-12-31."},
+  {"handle": "bayrou.bsky.social", "name": "François Bayrou", "entity_type": "person", "party": "Mouvement démocrate", "role": "candidat", "note": "Profil cohérent (président du MoDem) ; non vérifié Bluesky."},
+  {"handle": "mouvementdemocrate.bsky.social", "name": "Mouvement démocrate", "entity_type": "organization", "party": "Mouvement démocrate", "role": "parti", "note": "Vérifié Bluesky (verifiedStatus=valid) le 2026-12-31."},
+  {"handle": "philippe-poutou.bsky.social", "name": "Philippe Poutou", "entity_type": "person", "party": "Nouveau Parti anticapitaliste", "role": "candidat", "note": "Profil cohérent ; le handle philippepoutou.bsky.social porte un label impersonation et est exclu."}
 ]

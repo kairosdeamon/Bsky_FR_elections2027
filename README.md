@@ -64,6 +64,15 @@ Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) démarre Post
 
 La liste est dans `seeds.json`. Les comptes sans compte Bluesky officiel vérifiable ont été exclus, ainsi que les comptes portant des labels d’imposture ou explicitement marqués non officiels. La liste documente les choix de curation ; elle peut être adaptée sans modifier le pipeline.
 
+**Vérification du 2026-12-31** (API publique `getProfile`) :
+
+- les 18 seeds existants résolvent tous, sans label d’imposture ;
+- **5 ajouts** : Manuel Bompard (`mbompard.bsky.social`, vérifié), Olivier Faure (`olivierfaure.bsky.social`, vérifié), François Bayrou (`bayrou.bsky.social`), Mouvement démocrate (`mouvementdemocrate.bsky.social`, vérifié), Philippe Poutou (`philippe-poutou.bsky.social`) ;
+- **exclusions documentées** : `manuelbompard.bsky.social` et `philippepoutou.bsky.social` (label `impersonation`) ; `rnationaloff.bsky.social` (mention « Compte non officiel ») ; `lesrepublicains.bsky.social`, `horizons.bsky.social`, `brunoretailleau.bsky.social`, `renaissance.bsky.social`, `npa.bsky.social` (profils vides, parodiques ou non identifiables) ;
+- **recherchés sans compte officiel vérifiable** : Jordan Bardella, Marine Le Pen, Nicolas Dupont-Aignan, compte personnel d’Édouard Philippe (le seed `ep2027` est officieux), partis RN, LR, Horizons, Renaissance et NPA au niveau national.
+
+La vérification réseau ne fait pas partie des tests CI ; `tests/test_seeds.py` contrôle la structure et l’unicité des handles.
+
 ## Image de vérification
 
 `docs/graph-test.png` présente la collecte réelle de test : 18 seeds, 1 099 nœuds, 1 527 interactions et 429 contenus. Les seeds sont numérotés et listés avec leur communauté.
@@ -83,13 +92,15 @@ Le dépôt [ISCPIF/OpenPortability](https://github.com/ISCPIF/OpenPortability) e
 - collecte limitée aux données publiques, sans actions authentifiées ni messages privés ;
 - conservation des proxys explicitement documentés pour le sentiment et l’influence.
 
-## Base pour l’itération 1
+## Prochaines itérations DoD (ordre convenu)
 
-Le qualificateur LLM avec repli lexique et la collecte temps réel Jetstream sont en place. Reste pour cette itération :
+Le qualificateur LLM avec repli lexique (PR #4) et la collecte temps réel Jetstream (PR #5) sont livrés. Suite, dans l’ordre :
 
-- étendre et vérifier la liste des seeds candidats/campagnes/partis ;
-- ajouter des tests navigateur pour le zoom, la rotation et le clic sur un nœud ;
-- ajouter des fixtures de données pour des tests d’intégration sans appel externe.
+1. étendre et vérifier les seeds candidats/campagnes/partis (cette itération) ;
+2. tests navigateur : zoom, rotation, clic sur un nœud + écartement, timeline, dashboard indicateurs ;
+3. UI app : site, landing page graphe, page analyse « Politoscope », page méthode ;
+4. fixtures de données pour des tests d’intégration sans appel externe ;
+5. contrôles d’intégrité SQL `check-quality` inspirés de CLAIR.vote.
 
 ## Limites du prototype
 
