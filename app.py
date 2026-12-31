@@ -93,7 +93,7 @@ def node_detail(did: str):
         cur.execute(
             """
             SELECT did, handle, display_name, description, entity_type, party, role,
-                   is_seed, community, metrics, raw
+                   is_seed, community, metrics, raw, linkedin
             FROM nodes WHERE did = %s
             """,
             (did,),
@@ -113,6 +113,7 @@ def node_detail(did: str):
             "community": row[8],
             "metrics": as_json(row[9]),
             "raw": as_json(row[10]),
+            "linkedin": row[11],
         }
         cur.execute(
             """

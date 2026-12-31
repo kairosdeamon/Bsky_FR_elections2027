@@ -62,16 +62,16 @@ Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) démarre Post
 
 ## Comptes seed et vérification
 
-La liste est dans `seeds.json`. Les comptes sans compte Bluesky officiel vérifiable ont été exclus, ainsi que les comptes portant des labels d’imposture ou explicitement marqués non officiels. La liste documente les choix de curation ; elle peut être adaptée sans modifier le pipeline.
+La liste est dans `seeds.json`. Les comptes standards sont des comptes officiels présumés ; les comptes **imposteurs** (label Bluesky `impersonation`) et **non officiels** (officieux, parodiques ou non identifiables) sont **conservés** avec `role = impersonator` ou `non_official` : ils sont marqués d’une forme de nœud distincte dans le graphe (croix rouge / losange orange), isolables via la vue **Impersonators** du frontend, et commentés dans [docs/methodologie.md](docs/methodologie.md).
 
 **Vérification du 2026-12-31** (API publique `getProfile`) :
 
-- les 18 seeds existants résolvent tous, sans label d’imposture ;
-- **5 ajouts** : Manuel Bompard (`mbompard.bsky.social`, vérifié), Olivier Faure (`olivierfaure.bsky.social`, vérifié), François Bayrou (`bayrou.bsky.social`), Mouvement démocrate (`mouvementdemocrate.bsky.social`, vérifié), Philippe Poutou (`philippe-poutou.bsky.social`) ;
-- **exclusions documentées** : `manuelbompard.bsky.social` et `philippepoutou.bsky.social` (label `impersonation`) ; `rnationaloff.bsky.social` (mention « Compte non officiel ») ; `lesrepublicains.bsky.social`, `horizons.bsky.social`, `brunoretailleau.bsky.social`, `renaissance.bsky.social`, `npa.bsky.social` (profils vides, parodiques ou non identifiables) ;
-- **recherchés sans compte officiel vérifiable** : Jordan Bardella, Marine Le Pen, Nicolas Dupont-Aignan, compte personnel d’Édouard Philippe (le seed `ep2027` est officieux), partis RN, LR, Horizons, Renaissance et NPA au niveau national.
+- **5 ajouts standards** : Manuel Bompard (`mbompard.bsky.social`, vérifié), Olivier Faure (`olivierfaure.bsky.social`, vérifié), François Bayrou (`bayrou.bsky.social`), Mouvement démocrate (`mouvementdemocrate.bsky.social`, vérifié), Philippe Poutou (`philippe-poutou.bsky.social`) ;
+- **9 comptes marqués** : 2 `impersonator` (`manuelbompard`, `philippepoutou` — label Bluesky) et 7 `non_official` (`ep2027` officieux, `rnationaloff` « Compte non officiel », `lesrepublicains`, `horizons`, `brunoretailleau`, `renaissance` parodique, `npa` — profils vides ou non identifiables) ;
+- **LinkedIn** renseigné pour 11 représentants (profils publics trouvés par recherche web) ; non trouvé pour Fabien Roussel et Nathalie Arthaud ;
+- **recherchés sans compte officiel vérifiable** : Jordan Bardella, Marine Le Pen, Nicolas Dupont-Aignan, compte personnel d’Édouard Philippe, partis RN, LR, Horizons, Renaissance et NPA au niveau national.
 
-La vérification réseau ne fait pas partie des tests CI ; `tests/test_seeds.py` contrôle la structure et l’unicité des handles.
+La vérification réseau ne fait pas partie des tests CI ; `tests/test_seeds.py` contrôle la structure, l’unicité des handles, les marqueurs `impersonator`/`non_official` et le format des URLs LinkedIn.
 
 ## Image de vérification
 

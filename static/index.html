@@ -12,6 +12,8 @@
     header { padding: 12px 18px; border-bottom: 1px solid #272b33; display: flex; gap: 16px; align-items: center; }
     header h1 { font-size: 18px; margin: 0; }
     #health { font-size: 12px; color: #9aa3b2; }
+    .view-btn { background: #272b33; color: #e7e9ee; border: 1px solid #3a4150; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; text-decoration: none; }
+    .view-btn.active { background: #7db7ff; color: #0f1115; }
     main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr); height: calc(100vh - 49px); }
     #graph { min-height: 500px; }
     #panel { border-left: 1px solid #272b33; padding: 16px; overflow-y: auto; background: #14171d; }
@@ -19,6 +21,7 @@
     #panel h3 { font-size: 14px; margin: 18px 0 6px; }
     .muted { color: #9aa3b2; font-size: 12px; }
     .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #272b33; font-size: 12px; margin: 2px 4px 2px 0; }
+    .badge-alert { background: #7f1d1d; color: #fecaca; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     td { padding: 4px 0; border-bottom: 1px solid #272b33; }
     td:last-child { text-align: right; }
@@ -33,6 +36,10 @@
   <header>
     <h1>Bsky FR — Présidentielle 2027</h1>
     <span id="health" class="muted">chargement…</span>
+    <span style="flex: 1"></span>
+    <button id="view-full" class="view-btn active">Graphe complet</button>
+    <button id="view-imp" class="view-btn">Impersonators</button>
+    <a class="view-btn" href="https://github.com/kairosdeamon/Bsky_FR_elections2027/blob/main/docs/methodologie.md" target="_blank" rel="noopener noreferrer">Méthodologie</a>
   </header>
   <main>
     <div id="graph"></div>
@@ -43,11 +50,28 @@
   <script>
     const panel = document.getElementById('panel');
     const health = document.getElementById('health');
+    let graphData = null;
 
     function communityColor(community) {
       const value = Number.isInteger(community) ? community : 0;
       return `hsl(${(value * 67) % 360} 70% 62%)`;
     }
+
+    function isFlagged(node) {
+      return node.role === 'impersonator' || node.role === 'non_official';
+    }
+
+    const layout = {
+      margin: { l: 0, r: 0, b: 0, t: 0 },
+      paper_bgcolor: '#0f1115', plot_bgcolor: '#0f1115',
+      font: { color: '#e7e9ee' },
+      legend: { orientation: 'h' },
+      scene: {
+        xaxis: { visible: false }, yaxis: { visible: false }, zaxis: { visible: false },
+        bgcolor: '#0f1115',
+        camera: { eye: { x: 1.5, y: 1.5, z: 1.2 } },
+      },
+    };
 
     function el(tag, text, className) {
       const node = document.createElement(tag);
@@ -86,6 +110,15 @@
           panel.appendChild(el('h2', node.display_name || node.handle || node.did));
           panel.appendChild(el('div', `@${node.handle || ''}`, 'muted'));
           panel.appendChild(el('div', `Communauté ${node.community ?? '—'} · ${node.entity_type || 'inconnu'} · ${node.party || 'parti non déterminé'}`));
+          if (node.role === 'impersonator') panel.appendChild(el('div', '⚠ Imposteur — label Bluesky impersonation', 'badge badge-alert'));
+          if (node.role === 'non_official') panel.appendChild(el('div', '⚠ Compte non officiel / non identifiable', 'badge badge-alert'));
+          if (node.linkedin) {
+            const link = el('a', 'LinkedIn ↗');
+            link.href = node.linkedin;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            panel.appendChild(link);
+          }
           if (node.description) panel.appendChild(el('p', node.description));
 
           panel.appendChild(el('h3', 'Sentiment (lexique FR, prototype)'));
@@ -126,17 +159,31 @@
         });
     }
 
-    async function load() {
-      const [healthResponse, graphResponse] = await Promise.all([fetch('/api/health'), fetch('/api/graph')]);
-      const healthData = await healthResponse.json();
-      health.textContent = Object.entries(healthData).map(([key, value]) => `${key}: ${value}`).join(' · ');
-      const data = await graphResponse.json();
-      const nodes = data.nodes;
+    function nodeTrace(list, name, overrides) {
+      const marker = {
+        size: list.map(node => 5 + Math.min(14, (node.metrics.degree || 0) * 1.5)),
+        color: list.map(node => communityColor(node.community)),
+        opacity: 0.92,
+        line: { color: list.map(node => node.is_seed ? '#ffffff' : 'rgba(0,0,0,0)'), width: 2 },
+      };
+      Object.assign(marker, overrides || {});
+      return {
+        type: 'scatter3d', mode: 'markers',
+        x: list.map(node => node.x), y: list.map(node => node.y), z: list.map(node => node.z),
+        customdata: list.map(node => node.did),
+        text: list.map(node => node.display_name || node.handle || node.did),
+        hovertemplate: '%{text}<extra></extra>',
+        marker,
+        name,
+      };
+    }
+
+    function buildTraces(nodes, edges) {
       const byDid = new Map(nodes.map(node => [node.did, node]));
       const traces = [];
       ['follow', 'repost', 'reply'].forEach(kind => {
         const x = [], y = [], z = [];
-        data.edges.filter(edge => edge.kind === kind).forEach(edge => {
+        edges.filter(edge => edge.kind === kind).forEach(edge => {
           const source = byDid.get(edge.source);
           const target = byDid.get(edge.target);
           if (!source || !target) return;
@@ -151,36 +198,44 @@
           hoverinfo: 'none', name: kind,
         });
       });
-      traces.push({
-        type: 'scatter3d', mode: 'markers',
-        x: nodes.map(node => node.x), y: nodes.map(node => node.y), z: nodes.map(node => node.z),
-        customdata: nodes.map(node => node.did),
-        text: nodes.map(node => node.display_name || node.handle || node.did),
-        hovertemplate: '%{text}<extra></extra>',
-        marker: {
-          size: nodes.map(node => 5 + Math.min(14, (node.metrics.degree || 0) * 1.5)),
-          color: nodes.map(node => communityColor(node.community)),
-          opacity: 0.92,
-          line: { color: nodes.map(node => node.is_seed ? '#ffffff' : 'rgba(0,0,0,0)'), width: 2 },
-        },
-        name: 'comptes',
-      });
-      const layout = {
-        margin: { l: 0, r: 0, b: 0, t: 0 },
-        paper_bgcolor: '#0f1115', plot_bgcolor: '#0f1115',
-        font: { color: '#e7e9ee' },
-        legend: { orientation: 'h' },
-        scene: {
-          xaxis: { visible: false }, yaxis: { visible: false }, zaxis: { visible: false },
-          bgcolor: '#0f1115',
-          camera: { eye: { x: 1.5, y: 1.5, z: 1.2 } },
-        },
-      };
-      Plotly.newPlot('graph', traces, layout, { responsive: true, displaylogo: false });
+      const standard = nodes.filter(node => !isFlagged(node));
+      const impersonators = nodes.filter(node => node.role === 'impersonator');
+      const nonOfficial = nodes.filter(node => node.role === 'non_official');
+      if (standard.length) traces.push(nodeTrace(standard, 'comptes'));
+      if (impersonators.length) traces.push(nodeTrace(impersonators, 'impersonators', { symbol: 'x', color: '#ef4444', size: 10 }));
+      if (nonOfficial.length) traces.push(nodeTrace(nonOfficial, 'non officiel', { symbol: 'diamond', color: '#f59e0b', size: 10 }));
+      return traces;
+    }
+
+    function renderGraph(view) {
+      let nodes = graphData.nodes;
+      let edges = graphData.edges;
+      if (view === 'impersonators') {
+        nodes = nodes.filter(isFlagged);
+        const dids = new Set(nodes.map(node => node.did));
+        edges = edges.filter(edge => dids.has(edge.source) && dids.has(edge.target));
+      }
+      Plotly.react('graph', buildTraces(nodes, edges), layout, { responsive: true, displaylogo: false });
+    }
+
+    function setView(view) {
+      document.getElementById('view-full').classList.toggle('active', view === 'full');
+      document.getElementById('view-imp').classList.toggle('active', view === 'impersonators');
+      renderGraph(view);
+    }
+
+    async function load() {
+      const [healthResponse, graphResponse] = await Promise.all([fetch('/api/health'), fetch('/api/graph')]);
+      const healthData = await healthResponse.json();
+      health.textContent = Object.entries(healthData).map(([key, value]) => `${key}: ${value}`).join(' · ');
+      graphData = await graphResponse.json();
+      Plotly.newPlot('graph', buildTraces(graphData.nodes, graphData.edges), layout, { responsive: true, displaylogo: false });
       document.getElementById('graph').on('plotly_click', event => {
         const point = event.points && event.points[0];
         if (point && point.customdata) showNode(point.customdata);
       });
+      document.getElementById('view-full').onclick = () => setView('full');
+      document.getElementById('view-imp').onclick = () => setView('impersonators');
     }
 
     load().catch(error => {

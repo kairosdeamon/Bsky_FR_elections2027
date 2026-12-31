@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS nodes (
     entity_type TEXT,
     party TEXT,
     role TEXT,
+    linkedin TEXT,
     is_seed BOOLEAN DEFAULT FALSE,
     community INTEGER,
     x DOUBLE PRECISION,
@@ -32,6 +33,7 @@ CREATE TABLE IF NOT EXISTS nodes (
     raw JSONB DEFAULT '{}'::jsonb,
     updated_at TIMESTAMPTZ DEFAULT now()
 );
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS linkedin TEXT;
 CREATE TABLE IF NOT EXISTS posts (
     uri TEXT PRIMARY KEY,
     did TEXT,
