@@ -35,6 +35,7 @@ La CI ne dépend **ni de l’API Bluesky ni de l’API Mistral** : les appels ex
 | Cache Redis (API, LLM) | moins d’appels externes, coûts et latences bornés |
 | Upserts sur identifiants sources (DID, URI) | ré-exécutions idempotentes, pas de doublons |
 | `collection_runs` | chaque passage est traçable (statut, volumes, erreur) |
+| Cache de collecte par paramètres (`params_key`) | une collecte identique est réutilisée depuis la base ; `--force` force une recollecte |
 | `posts.sentiment_source` | la part de sentiment produit par LLM est auditable |
 | Services sur `127.0.0.1`, identifiants `local-dev-only` | aucune exposition publique par défaut |
 

@@ -23,7 +23,7 @@ La méthodologie détaillée (principes, sources, collectes, analyse, qualité e
 - **Sentiment** : qualificateur LLM Mistral (`sentiment.py`) derrière l’interface existante. Sans `MISTRAL_API_KEY`, ou en cas d’échec API, repli automatique sur le lexique `analysis.sentiment_fr`. La source (`llm` ou `lexicon`) est stockée dans `posts.sentiment_source` et exposée par l’API. Modèle configurable via `MISTRAL_MODEL` (défaut `mistral-small-latest`).
 - **Neo4j** : graphe des comptes et interactions.
 - **Communautés** : Louvain via NetworkX, positions 3D par layout spring.
-- **Frontend** : Plotly 3D, clic sur un nœud, panneau latéral avec contenu intégral. Le **Graphe complet** n’affiche que les **profils de confiance** ; la vue **Untrusted profils** isole les imposteurs/non-officiels. Vues **Timeline** (Sankey des volumes posts/commentaires/reposts par communauté sur toute la période collectée) et **Indicateurs**.
+- **Frontend** : Plotly 3D, clic sur un nœud, panneau latéral avec contenu intégral. Le **Graphe complet** n’affiche que les **profils de confiance** ; la vue **Untrusted profils** affiche le graphe complet avec les imposteurs/non-officiels marqués. Vues **Timeline** (Sankey des volumes posts/commentaires/reposts par communauté sur toute la période collectée) et **Indicateurs**.
 
 ## Installation locale
 
@@ -35,6 +35,8 @@ pip install -r requirements.txt
 python collector.py --days 14
 uvicorn app:app --host 127.0.0.1 --port 8000
 ```
+
+Une collecte lancée avec les **mêmes paramètres** (jours, pages, threads, replies et seeds) est **réutilisée depuis `collection_runs`** : pas de recollecte ni de recalcul, les statistiques en base sont affichées. Changer un paramètre ou utiliser `--force` lance une nouvelle collecte complète.
 
 Pour le qualificateur LLM, exporter `MISTRAL_API_KEY` avant la collecte (optionnel : sans clé, le lexique est utilisé).
 

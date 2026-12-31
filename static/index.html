@@ -221,7 +221,7 @@
 
     function renderGraph(view) {
       const nodes = view === 'untrusted'
-        ? graphData.nodes.filter(isFlagged)
+        ? graphData.nodes
         : graphData.nodes.filter(node => !isFlagged(node));
       Plotly.react('graph', buildTraces(nodes, graphData.edges), layout, { responsive: true, displaylogo: false });
     }

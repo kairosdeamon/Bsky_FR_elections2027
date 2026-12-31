@@ -137,14 +137,17 @@ def test_graph_complet_shows_only_trusted_profiles(page):
     assert set(visible_dids(page)) == set(trusted)
 
 
-def test_untrusted_view_isolates_flagged_nodes(page):
+def test_untrusted_view_shows_full_graph_with_flagged_highlighted(page):
     page.click("#view-untrusted")
     page.wait_for_timeout(600)
-    flagged = page.evaluate(
-        "graphData.nodes.filter(n => n.role === 'impersonator' || n.role === 'non_official').map(n => n.did)"
+    all_dids = page.evaluate("graphData.nodes.map(n => n.did)")
+    assert set(visible_dids(page)) == set(all_dids)
+    symbols = page.evaluate(
+        "document.getElementById('graph').data"
+        ".filter(t => t.name === 'impersonators' || t.name === 'non officiel')"
+        ".map(t => t.marker.symbol)"
     )
-    assert set(visible_dids(page)) == set(flagged)
-    assert len(flagged) == 2
+    assert set(symbols) == {"x", "diamond"}
 
 
 def test_sankey_view(page):

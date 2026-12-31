@@ -73,8 +73,10 @@ CREATE TABLE IF NOT EXISTS collection_runs (
     posts INTEGER,
     reposts INTEGER,
     comments INTEGER,
-    error TEXT
+    error TEXT,
+    params_key TEXT
 );
+ALTER TABLE collection_runs ADD COLUMN IF NOT EXISTS params_key TEXT;
 """
 
 
@@ -108,16 +110,43 @@ def init_db():
             session.run("RETURN 1").single()
 
 
-def start_collection_run(days):
+def start_collection_run(days, params_key=None):
     with pg_connect() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO collection_runs (days, status) VALUES (%s, 'running') RETURNING id",
-                (days,),
+                "INSERT INTO collection_runs (days, status, params_key) VALUES (%s, 'running', %s) RETURNING id",
+                (days, params_key),
             )
             run_id = cur.fetchone()[0]
         conn.commit()
     return run_id
+
+
+def latest_completed_run(params_key):
+    with pg_cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, seeds, nodes, edges, contents, posts, reposts, comments
+            FROM collection_runs
+            WHERE params_key = %s AND status = 'completed'
+            ORDER BY id DESC LIMIT 1
+            """,
+            (params_key,),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return None
+    return {
+        "id": row[0],
+        "seeds": row[1],
+        "nodes": row[2],
+        "edges": row[3],
+        "contents": row[4],
+        "posts": row[5],
+        "reposts": row[6],
+        "comments": row[7],
+        "cached": True,
+    }
 
 
 def finish_collection_run(run_id, status, stats=None, error=None):
