@@ -44,8 +44,10 @@ CREATE TABLE IF NOT EXISTS posts (
     link_url TEXT,
     sentiment_score DOUBLE PRECISION,
     sentiment_label TEXT,
+    sentiment_source TEXT,
     raw JSONB DEFAULT '{}'::jsonb
 );
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS sentiment_source TEXT;
 CREATE TABLE IF NOT EXISTS edges (
     source_did TEXT,
     target_did TEXT,

@@ -17,7 +17,8 @@ Prototype expérimental d’analyse de médias sociaux par communautés pour la 
 
 - **Collecte** : API publique Bluesky (`getProfile`, `getAuthorFeed`, `getPostThread`, `getFollows`). Le firehose Jetstream a été testé, mais n’est pas utilisé dans cette version pour rester léger.
 - **PostgreSQL** : nœuds, contenus, liens et métriques.
-- **Redis** : cache des réponses API et file de qualification du sentiment.
+- **Redis** : cache des réponses API, file de qualification du sentiment et cache des qualifiers LLM (24 h).
+- **Sentiment** : qualificateur LLM Mistral (`sentiment.py`) derrière l’interface existante. Sans `MISTRAL_API_KEY`, ou en cas d’échec API, repli automatique sur le lexique `analysis.sentiment_fr`. La source (`llm` ou `lexicon`) est stockée dans `posts.sentiment_source` et exposée par l’API. Modèle configurable via `MISTRAL_MODEL` (défaut `mistral-small-latest`).
 - **Neo4j** : graphe des comptes et interactions.
 - **Communautés** : Louvain via NetworkX, positions 3D par layout spring.
 - **Frontend** : Plotly 3D, clic sur un nœud, panneau latéral avec contenu intégral.
@@ -32,6 +33,8 @@ pip install -r requirements.txt
 python collector.py --days 14
 uvicorn app:app --host 127.0.0.1 --port 8000
 ```
+
+Pour le qualificateur LLM, exporter `MISTRAL_API_KEY` avant la collecte (optionnel : sans clé, le lexique est utilisé).
 
 Ouvrir `http://127.0.0.1:8000`.
 
@@ -74,9 +77,8 @@ Le dépôt [ISCPIF/OpenPortability](https://github.com/ISCPIF/OpenPortability) e
 
 ## Base pour l’itération 1
 
-Cette version sert de socle pour la première itération :
+Le qualificateur LLM avec repli lexique est en place. Reste pour cette itération :
 
-- brancher un qualificateur LLM derrière l’interface de sentiment existante ;
 - ajouter la collecte temps réel via Jetstream ;
 - étendre et vérifier la liste des seeds candidats/campagnes/partis ;
 - ajouter des tests navigateur pour le zoom, la rotation et le clic sur un nœud ;
@@ -84,7 +86,7 @@ Cette version sert de socle pour la première itération :
 
 ## Limites du prototype
 
-- Le sentiment est un **lexique français simple**, pas un LLM.
+- Sans `MISTRAL_API_KEY`, le sentiment repose sur un **lexique français simple** ; les appels LLM sont cachés 24 h dans Redis et retombent sur ce lexique en cas d’échec.
 - La fidélité et l’interférence sont des **proxys** calculés sur les replies/reposts collectés.
 - La collecte est bornée par `--max-pages`, `--max-threads` et `--max-replies` pour rester légère.
 - Les données sont publiques et la période est relative à la date de collecte.

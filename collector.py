@@ -8,7 +8,7 @@ from pathlib import Path
 import networkx as nx
 import requests
 
-from analysis import build_graph, community_metrics, layout_graph, sentiment_fr
+from analysis import build_graph, community_metrics, layout_graph
 from db import (
     finish_collection_run,
     init_db,
@@ -17,6 +17,7 @@ from db import (
     redis_client,
     start_collection_run,
 )
+from sentiment import SentimentQualifier
 
 API_BASE = "https://public.api.bsky.app/xrpc/"
 QUEUE_KEY = "politoscope:queue:sentiment"
@@ -253,6 +254,7 @@ def collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies,
 
 
 def process_sentiment_queue(cur, cache):
+    qualifier = SentimentQualifier(cache=cache)
     cur.execute("SELECT uri, text FROM posts WHERE sentiment_score IS NULL")
     rows = cur.fetchall()
     for uri, _ in rows:
@@ -266,10 +268,10 @@ def process_sentiment_queue(cur, cache):
         row = cur.fetchone()
         if not row:
             continue
-        score, label = sentiment_fr(row[0])
+        score, label, source = qualifier.qualify(row[0])
         cur.execute(
-            "UPDATE posts SET sentiment_score = %s, sentiment_label = %s WHERE uri = %s",
-            (score, label, uri),
+            "UPDATE posts SET sentiment_score = %s, sentiment_label = %s, sentiment_source = %s WHERE uri = %s",
+            (score, label, source, uri),
         )
 
 
