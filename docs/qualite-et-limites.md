@@ -15,7 +15,7 @@ python -m pytest -q
 | Tests unitaires | graphe et métriques (`test_analysis.py`), qualificateur sentiment mocké (`test_sentiment.py`), conversion des messages Jetstream et stockage mocké (`test_jetstream.py`) | aucun réseau, aucun service |
 | Tests de smoke | santé des services et API `/api/health`, `/api/graph` avec TestClient (`test_smoke.py`) | PostgreSQL, Redis, Neo4j réels |
 | CI (GitHub Actions, runner self-hosted) | démarrage des services par Docker Compose, installation des dépendances, `python -m pytest -q` | Docker Compose local au runner |
-| Tests navigateur (`tests/browser`, lancés avec `BROWSER_TESTS=1`) | frontend contre API mockée à fixtures : rotation, zoom, survol, clic, profils de confiance, vue Untrusted profils, écartement des nœuds, Sankey des volumes par communauté, dashboard indicateurs | Chromium via Playwright + `tests/browser/requirements.txt` ; ignorés en CI classique |
+| Tests navigateur (`tests/browser`, lancés avec `BROWSER_TESTS=1`) | frontend contre API mockée à fixtures : rotation, zoom, survol, clic, profils de confiance, vue Untrusted profils, écartement des nœuds, Sankey inter-communautés (hover et curseur de dates), dashboard indicateurs | Chromium via Playwright + `tests/browser/requirements.txt` ; ignorés en CI classique |
 
 Limite des tests navigateur automatisés : sous Chromium/CDP (SwiftShader), l’émission `plotly_click` ne se produit pas avec les événements souris automatisés, bien que le picking 3D fonctionne (hover réel validé). Le test du clic émet donc l’événement Plotly pour vérifier le câblage clic → panneau ; la validation du clic réel reste à faire manuellement dans un navigateur.
 
@@ -49,6 +49,7 @@ La CI ne dépend **ni de l’API Bluesky ni de l’API Mistral** : les appels ex
 - la collecte temps réel ne couvre que les **posts nouveaux des seeds** (pas leurs follows ni leurs reposts) ;
 - il n’existe pas encore de **contrôles d’intégrité SQL automatisés** (invariants et seuils du type `check-quality`) : les volumes et la cohérence sont vérifiés par les tests et la lecture des runs, pas par des invariants de base — c’est une piste d’itération ;
 - les données sont **publiques** et la période est relative : les résultats décrivent la collecte, pas l’opinion générale ;
+- le filtre de période du Sankey utilise la date du contenu lié à l’arête : pour les **reposts**, il s’agit de la date du post d’origine (approximation, la date du repost n’étant pas stockée) ;
 - **couverture des seeds incomplète** : sur les 29 candidats déclarés à la présidentielle 2027 (liste Wikipédia, 2026-12-31), **19 n’ont pas de compte Bluesky vérifiable** — Asselineau, Becht, Dupont-Aignan, Durif, Kazib, Labib, Lalanne, Legrand, **Le Pen**, Lisnard, Markovic, Mathieu, Mikolajczak, Mlekuz, **Philippe**, Platret, **Retailleau**, Riner, Polony. Les handles trouvés étaient des **profils vides ou des homonymes** et n’ont pas été retenus ; la carte du graphe sous-représente donc ces personnalités.
 
 ---

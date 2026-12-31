@@ -18,10 +18,10 @@ NODES = [
     {"did": "did:plc:erin", "handle": "erin.bsky.social", "display_name": "Erin Impostor", "entity_type": "person", "party": "Parti A", "role": "impersonator", "is_seed": True, "community": 0},
     {"did": "did:plc:frank", "handle": "frank.bsky.social", "display_name": "Frank Officieux", "entity_type": "organization", "party": "Parti B", "role": "non_official", "is_seed": True, "community": 1},
     {"did": "did:plc:gina", "handle": "gina.bsky.social", "display_name": "Gina", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 0},
-    {"did": "did:plc:henry", "handle": "henry.bsky.social", "display_name": "Henry", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 1},
+    {"did": "did:plc:henry", "handle": "henry.bsky.social", "display_name": "Henry", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 0},
     {"did": "did:plc:iris", "handle": "iris.bsky.social", "display_name": "Iris", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 2},
     {"did": "did:plc:jack", "handle": "jack.bsky.social", "display_name": "Jack", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 0},
-    {"did": "did:plc:kate", "handle": "kate.bsky.social", "display_name": "Kate", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 1},
+    {"did": "did:plc:kate", "handle": "kate.bsky.social", "display_name": "Kate", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 0},
     {"did": "did:plc:liam", "handle": "liam.bsky.social", "display_name": "Liam", "entity_type": "person", "party": None, "role": None, "is_seed": False, "community": 2},
 ]
 
@@ -78,23 +78,42 @@ for index in range(24):
 
 def sankey_row():
     community_of = {node["did"]: node["community"] for node in NODES}
-    communities = sorted({node["community"] for node in NODES})
-    index = {community: position for position, community in enumerate(communities)}
-    flows = defaultdict(int)
-    for post in POSTS:
-        target = "Posts" if post["kind"] == "post" else "Commentaires"
-        flows[(community_of[post["did"]], target)] += 1
+    candidate_communities = {node["community"] for node in NODES if node["role"] == "candidat"}
+    flows = {}
     for edge in EDGES:
-        if edge["kind"] == "repost":
-            flows[(community_of[edge["source"]], "Reposts")] += 1
-    labels = [f"Communauté {community}" for community in communities] + ["Posts", "Commentaires", "Reposts"]
-    target_index = {"Posts": len(communities), "Commentaires": len(communities) + 1, "Reposts": len(communities) + 2}
+        if edge["kind"] not in {"reply", "repost"}:
+            continue
+        source = community_of[edge["target"]]
+        target = community_of[edge["source"]]
+        if source == target:
+            continue
+        if candidate_communities and source not in candidate_communities and target not in candidate_communities:
+            continue
+        flow = flows.setdefault((source, target), {"posts": set(), "comments": 0, "reposts": 0})
+        flow["posts"].add(edge["ref"])
+        if edge["kind"] == "reply":
+            flow["comments"] += 1
+        else:
+            flow["reposts"] += 1
+    communities = sorted({community for flow in flows for community in flow})
+    index = {community: position for position, community in enumerate(communities)}
+    links = [
+        {
+            "source": index[source],
+            "target": index[target],
+            "value": len(flow["posts"]) + flow["comments"] + flow["reposts"],
+            "posts": len(flow["posts"]),
+            "comments": flow["comments"],
+            "reposts": flow["reposts"],
+        }
+        for (source, target), flow in sorted(flows.items())
+    ]
+    dates = sorted(post["created_at"][:10] for post in POSTS)
     return {
-        "labels": labels,
-        "links": [
-            {"source": index[community], "target": target_index[target], "value": value}
-            for (community, target), value in sorted(flows.items())
-        ],
+        "range": {"min": dates[0], "max": dates[-1]},
+        "candidates": [index[community] for community in candidate_communities if community in index],
+        "labels": [f"Communauté {community}" for community in communities],
+        "links": links,
     }
 
 

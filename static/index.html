@@ -17,6 +17,11 @@
     main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr); height: calc(100vh - 49px); }
     #views { min-height: 500px; }
     #graph, #timeline { height: 100%; min-height: 500px; }
+    #timeline { position: relative; }
+    #sankey-controls { padding: 8px 0; display: flex; gap: 16px; font-size: 13px; }
+    #sankey-chart { height: calc(100% - 40px); min-height: 450px; }
+    #sankey-tooltip { position: absolute; top: 48px; right: 16px; background: #14171d; border: 1px solid #272b33; border-radius: 6px; padding: 8px 12px; font-size: 13px; z-index: 10; }
+    #sankey-tooltip .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
     #indicators { padding: 16px; overflow-y: auto; height: 100%; }
     .indicator-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
     .indicator-card { background: #14171d; border: 1px solid #272b33; border-radius: 8px; padding: 12px; }
@@ -52,7 +57,14 @@
   <main>
     <div id="views">
       <div id="graph"></div>
-      <div id="timeline" style="display: none"></div>
+      <div id="timeline" style="display: none">
+        <div id="sankey-controls">
+          <label>Du <input type="date" id="sankey-from"></label>
+          <label>Au <input type="date" id="sankey-to"></label>
+        </div>
+        <div id="sankey-chart"></div>
+        <div id="sankey-tooltip" style="display: none"></div>
+      </div>
       <div id="indicators" style="display: none"></div>
     </div>
     <aside id="panel">
@@ -226,7 +238,7 @@
       Plotly.react('graph', buildTraces(nodes, graphData.edges), layout, { responsive: true, displaylogo: false });
     }
 
-    let sankeyData = { labels: [], links: [] };
+    let sankeyData = { range: null, candidates: [], labels: [], links: [] };
     let indicatorsData = {};
 
     function setView(view) {
@@ -243,10 +255,16 @@
     }
 
     function renderSankey() {
-      Plotly.react('timeline', [{
+      const candidates = new Set(sankeyData.candidates || []);
+      Plotly.react('sankey-chart', [{
         type: 'sankey',
         orientation: 'h',
-        node: { label: sankeyData.labels, pad: 15, thickness: 20, color: '#7db7ff' },
+        node: {
+          label: sankeyData.labels,
+          pad: 15,
+          thickness: 20,
+          color: sankeyData.labels.map((label, index) => candidates.has(index) ? '#f59e0b' : '#7db7ff'),
+        },
         link: {
           source: sankeyData.links.map(link => link.source),
           target: sankeyData.links.map(link => link.target),
@@ -257,7 +275,41 @@
         margin: { l: 0, r: 0, b: 0, t: 0 },
         paper_bgcolor: '#0f1115', plot_bgcolor: '#0f1115',
         font: { color: '#e7e9ee' },
-      }, { responsive: true, displaylogo: false });
+      }, { responsive: true, displaylogo: false }).then(bindSankeyTooltip);
+    }
+
+    function bindSankeyTooltip() {
+      const tooltip = document.getElementById('sankey-tooltip');
+      document.querySelectorAll('#sankey-chart .sankey-link').forEach(path => {
+        path.addEventListener('mouseenter', () => {
+          const data = path.__data__;
+          const link = data && sankeyData.links[data.pointNumber];
+          if (!link) return;
+          tooltip.replaceChildren();
+          tooltip.appendChild(el('div', `${sankeyData.labels[link.source]} → ${sankeyData.labels[link.target]} (${link.value})`));
+          [['Posts', link.posts, '#7db7ff'], ['Commentaires', link.comments, '#34d399'], ['Reposts', link.reposts, '#f59e0b']].forEach(([label, value, color]) => {
+            const row = el('div');
+            const dot = el('span', undefined, 'dot');
+            dot.style.background = color;
+            row.appendChild(dot);
+            row.appendChild(document.createTextNode(`${label} : ${value}`));
+            tooltip.appendChild(row);
+          });
+          tooltip.style.display = 'block';
+        });
+        path.addEventListener('mouseleave', () => {
+          tooltip.style.display = 'none';
+        });
+      });
+    }
+
+    async function loadSankey(from, to) {
+      const params = new URLSearchParams();
+      if (from) params.set('from', from);
+      if (to) params.set('to', to);
+      const response = await fetch(`/api/sankey?${params.toString()}`);
+      sankeyData = await response.json();
+      renderSankey();
     }
 
     function renderIndicators() {
@@ -300,10 +352,21 @@
       document.getElementById('view-untrusted').onclick = () => setView('untrusted');
       document.getElementById('view-timeline').onclick = () => setView('timeline');
       document.getElementById('view-indicators').onclick = () => setView('indicators');
-      const [sankeyResponse, indicatorsResponse] = await Promise.all([fetch('/api/sankey'), fetch('/api/indicators')]);
-      sankeyData = await sankeyResponse.json();
+      const [indicatorsResponse] = await Promise.all([fetch('/api/indicators')]);
       indicatorsData = await indicatorsResponse.json();
-      renderSankey();
+      await loadSankey();
+      if (sankeyData.range) {
+        const fromInput = document.getElementById('sankey-from');
+        const toInput = document.getElementById('sankey-to');
+        [fromInput, toInput].forEach(input => {
+          input.min = sankeyData.range.min;
+          input.max = sankeyData.range.max;
+        });
+        fromInput.value = sankeyData.range.min;
+        toInput.value = sankeyData.range.max;
+        fromInput.onchange = () => loadSankey(fromInput.value, toInput.value);
+        toInput.onchange = () => loadSankey(fromInput.value, toInput.value);
+      }
       renderIndicators();
     }
 

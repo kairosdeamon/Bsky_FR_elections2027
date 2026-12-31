@@ -150,18 +150,50 @@ def test_untrusted_view_shows_full_graph_with_flagged_highlighted(page):
     assert set(symbols) == {"x", "diamond"}
 
 
-def test_sankey_view(page):
+def open_sankey(page):
     page.click("#view-timeline")
     page.wait_for_function(
-        "document.getElementById('timeline').style.display !== 'none' && "
-        "document.getElementById('timeline').data && "
-        "document.getElementById('timeline').data[0].type === 'sankey'"
+        "document.getElementById('sankey-chart').data && "
+        "document.getElementById('sankey-chart').data[0].type === 'sankey'"
     )
+
+
+def test_sankey_view(page):
+    open_sankey(page)
     expected = sankey_row()
-    labels = page.evaluate("document.getElementById('timeline').data[0].node.label")
+    labels = page.evaluate("document.getElementById('sankey-chart').data[0].node.label")
     assert labels == expected["labels"]
-    values = page.evaluate("document.getElementById('timeline').data[0].link.value")
+    values = page.evaluate("document.getElementById('sankey-chart').data[0].link.value")
     assert sorted(values) == sorted(link["value"] for link in expected["links"])
+
+
+def test_sankey_hover_tooltip(page):
+    open_sankey(page)
+    page.wait_for_selector("#sankey-chart .sankey-link")
+    page.locator("#sankey-chart .sankey-link").first.hover()
+    page.wait_for_timeout(600)
+    tooltip = page.locator("#sankey-tooltip")
+    assert tooltip.is_visible()
+    text = tooltip.inner_text()
+    assert "Posts" in text
+    assert "Commentaires" in text
+    assert "Reposts" in text
+
+
+def test_sankey_date_cursor(page):
+    open_sankey(page)
+    expected_range = sankey_row()["range"]
+    assert page.locator("#sankey-from").input_value() == expected_range["min"]
+    assert page.locator("#sankey-to").input_value() == expected_range["max"]
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    page.evaluate("document.getElementById('sankey-from').value = document.getElementById('sankey-from').max")
+    page.locator("#sankey-from").dispatch_event("change")
+    page.wait_for_timeout(800)
+    assert any("/api/sankey?from=" in url for url in requests)
+    page.wait_for_function(
+        "document.getElementById('sankey-chart').data && document.getElementById('sankey-chart').data[0].type === 'sankey'"
+    )
 
 
 def test_indicators_view(page):
