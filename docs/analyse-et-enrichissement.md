@@ -1,0 +1,71 @@
+# Analyse de Graphe & Enrichissement
+
+Le corpus collecté est transformé en **graphe de comptes et d’interactions**, enrichi d’un **sentiment par contenu**, puis diffusé par une API FastAPI et un frontend Plotly 3D explorable.
+
+---
+
+## 🕸️ Construction du Graphe
+
+Code : `analysis.py` (`build_graph`, `community_metrics`, `layout_graph`).
+
+- **Nœuds** : les comptes (`nodes.did`) ;
+- **Arêtes** : `follow`, `reply`, `repost`, avec un **poids de 2** pour `reply` et `repost`, 1 pour `follow` ;
+- **Communautés** : détection **Louvain** (`networkx`, `seed = 42`, pondérée par le poids des arêtes) ;
+- **Positions 3D** : layout **spring** en dimension 3 (`seed = 42`), stocké dans `nodes.x/y/z`.
+
+---
+
+## 📊 Métriques de Communauté
+
+| Métrique | Calcul | Nature |
+| :--- | :--- | :--- |
+| `degree`, `weighted_degree` | nombre d’interactions, pondérées | descriptif |
+| `centrality` | centralité de degré NetworkX | descriptif |
+| `loyalty` (fidélité) | part d’interactions `reply`/`repost` **internes** à la communauté | **proxy** |
+| `interference` (interférence) | part d’interactions `reply`/`repost` **externes** à la communauté | **proxy** |
+| `internal_interactions`, `external_interactions` | compteurs bruts | descriptif |
+
+Ces métriques ne mesurent que les interactions **collectées** sur la fenêtre ; elles sont des proxys de fidélisation et d’ouverture, pas des mesures de pouvoir ou d’influence causale.
+
+---
+
+## 😊 Sentiment : Lexique + Qualificateur LLM
+
+Code : `sentiment.py` (`SentimentQualifier`), interface historique `analysis.sentiment_fr`.
+
+Le qualificateur est branché **derrière l’interface de sentiment existante** : chaque post ou commentaire non qualifié reçoit un `(score, label, source)`.
+
+| Paramètre | Valeur / règle |
+| :--- | :--- |
+| `MISTRAL_API_KEY` | absente → **lexique** directement |
+| `MISTRAL_MODEL` | `mistral-small-latest` par défaut |
+| Appel LLM | `chat/completions`, température 0, `response_format = json_object` |
+| Prompt | qualifier le sentiment d’un post public français de la présidentielle 2027, réponse JSON `{"score", "label"}` |
+| Validation du payload | score dans `[-1, 1]`, label dans `{positive, negative, neutral}` ; tout écart → repli |
+| **Repli automatique** | lexique français `sentiment_fr` en cas d’absence de clé, d’erreur HTTP/réseau ou de payload invalide |
+| Cache | Redis, 24 h, par empreinte du texte |
+| Traçabilité | `posts.sentiment_source` ∈ `{llm, lexicon}`, exposée par l’API |
+
+Le **lexique** (`sentiment_fr`) compte les occurrences de mots positifs et négatifs français : `score = (pos − neg) / (pos + neg)`, label déduit du signe, `(0.0, neutral)` sans mot du lexique.
+
+---
+
+## 💾 Rôles du Stockage
+
+| Store | Contenu |
+| :--- | :--- |
+| PostgreSQL | `nodes` (comptes, communauté, positions, métriques JSONB), `posts` (textes intégraux, sentiment, source), `edges` (liens), `collection_runs` (traçabilité) |
+| Redis | cache des réponses API, file de qualification du sentiment, cache des qualifiers LLM |
+| Neo4j | refresh complet du graphe `(Account)` et des relations `INTERACT` à chaque analyse |
+
+---
+
+## 🖥️ API & Frontend
+
+| Endpoint | Contenu |
+| :--- | :--- |
+| `GET /api/health` | état PostgreSQL, Redis, Neo4j |
+| `GET /api/graph` | nœuds (communauté, position 3D, métriques) et arêtes |
+| `GET /api/nodes/{did}` | fiche du compte, activité, sentiment agrégé, **posts et commentaires en texte intégral** avec score, label et source |
+
+Frontend (`static/index.html`, Plotly 2.35.2 **servi localement**) : graphe 3D explorable (rotation, zoom), **clic sur un nœud** ouvrant le panneau de détail avec sentiment, influence et listes de contenus.

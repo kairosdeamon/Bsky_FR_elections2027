@@ -4,6 +4,8 @@
 
 Prototype expérimental d’analyse de médias sociaux par communautés pour la présidentielle française 2027, à partir de données publiques Bluesky.
 
+La méthodologie détaillée (principes, sources, collectes, analyse, qualité et limites) est documentée dans [docs/methodologie.md](docs/methodologie.md), sur le modèle de [CLAIR.vote Docs](https://docs.clair.vote/).
+
 ## DoD du test
 
 - Application simple avec visualisation de graphe et communautés.
