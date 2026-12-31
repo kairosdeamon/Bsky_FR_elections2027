@@ -40,14 +40,14 @@ Les services sont publiés uniquement sur `127.0.0.1`. Les identifiants `local-d
 ## Tests
 
 ```bash
-pytest -q
+python -m pytest -q
 ```
 
 Les tests unitaires couvrent le sentiment et les métriques de communauté. Les tests de smoke couvrent la santé des services et l’API avec les conteneurs démarrés.
 
 ## CI
 
-Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) démarre PostgreSQL, Redis et Neo4j avec Docker Compose, attend leur disponibilité, installe les dépendances puis exécute `pytest -q`. Il ne dépend pas de l’API Bluesky pour rester reproductible.
+Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) démarre PostgreSQL, Redis et Neo4j avec Docker Compose, attend leur disponibilité, installe les dépendances puis exécute `python -m pytest -q`. Il ne dépend pas de l’API Bluesky pour rester reproductible.
 
 ## Comptes seed et vérification
 
