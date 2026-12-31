@@ -116,7 +116,7 @@ def node_detail(did: str):
         }
         cur.execute(
             """
-            SELECT uri, created_at, text, link_url, sentiment_score, sentiment_label
+            SELECT uri, created_at, text, link_url, sentiment_score, sentiment_label, sentiment_source
             FROM posts WHERE did = %s AND kind = 'post'
             ORDER BY created_at DESC LIMIT 100
             """,
@@ -130,12 +130,13 @@ def node_detail(did: str):
                 "link_url": item[3],
                 "sentiment_score": item[4],
                 "sentiment_label": item[5],
+                "sentiment_source": item[6],
             }
             for item in cur.fetchall()
         ]
         cur.execute(
             """
-            SELECT uri, created_at, text, parent_uri, sentiment_score, sentiment_label
+            SELECT uri, created_at, text, parent_uri, sentiment_score, sentiment_label, sentiment_source
             FROM posts WHERE did = %s AND kind = 'comment'
             ORDER BY created_at DESC LIMIT 100
             """,
@@ -149,6 +150,7 @@ def node_detail(did: str):
                 "parent_uri": item[3],
                 "sentiment_score": item[4],
                 "sentiment_label": item[5],
+                "sentiment_source": item[6],
             }
             for item in cur.fetchall()
         ]
