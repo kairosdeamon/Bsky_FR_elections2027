@@ -76,17 +76,26 @@ for index in range(24):
     })
 
 
-def timeline_rows():
-    days = defaultdict(list)
+def sankey_row():
+    community_of = {node["did"]: node["community"] for node in NODES}
+    communities = sorted({node["community"] for node in NODES})
+    index = {community: position for position, community in enumerate(communities)}
+    flows = defaultdict(int)
     for post in POSTS:
-        days[post["created_at"][:10]].append(post)
-    rows = []
-    for day in sorted(days):
-        items = days[day]
-        comments = sum(1 for item in items if item["kind"] == "comment")
-        avg = sum(item["sentiment_score"] for item in items) / len(items)
-        rows.append({"date": day, "posts": len(items) - comments, "comments": comments, "avg_sentiment": round(avg, 4)})
-    return rows
+        target = "Posts" if post["kind"] == "post" else "Commentaires"
+        flows[(community_of[post["did"]], target)] += 1
+    for edge in EDGES:
+        if edge["kind"] == "repost":
+            flows[(community_of[edge["source"]], "Reposts")] += 1
+    labels = [f"Communauté {community}" for community in communities] + ["Posts", "Commentaires", "Reposts"]
+    target_index = {"Posts": len(communities), "Commentaires": len(communities) + 1, "Reposts": len(communities) + 2}
+    return {
+        "labels": labels,
+        "links": [
+            {"source": index[community], "target": target_index[target], "value": value}
+            for (community, target), value in sorted(flows.items())
+        ],
+    }
 
 
 def indicator_row():
@@ -164,8 +173,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"postgresql": "ok", "redis": "ok", "neo4j": "ok"})
         elif path == "/api/graph":
             self.send_json({"nodes": NODES, "edges": EDGES})
-        elif path == "/api/timeline":
-            self.send_json(timeline_rows())
+        elif path == "/api/sankey":
+            self.send_json(sankey_row())
         elif path == "/api/indicators":
             self.send_json(indicator_row())
         elif path.startswith("/api/nodes/"):

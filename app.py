@@ -124,29 +124,38 @@ def indicators():
     }
 
 
-@app.get("/api/timeline")
-def timeline():
+@app.get("/api/sankey")
+def sankey():
     with pg_cursor() as cur:
         cur.execute(
             """
-            SELECT date_trunc('day', created_at)::date AS day,
-                   count(*) AS total,
-                   count(*) FILTER (WHERE kind = 'comment') AS comments,
-                   coalesce(avg(sentiment_score), 0) AS avg_sentiment
-            FROM posts
-            GROUP BY day ORDER BY day
+            SELECT n.community, p.kind, count(*)
+            FROM posts p JOIN nodes n ON n.did = p.did
+            WHERE n.community IS NOT NULL
+            GROUP BY n.community, p.kind
             """
         )
-        rows = cur.fetchall()
-    return [
-        {
-            "date": str(row[0]),
-            "posts": row[1] - row[2],
-            "comments": row[2],
-            "avg_sentiment": row[3],
-        }
-        for row in rows
-    ]
+        post_rows = cur.fetchall()
+        cur.execute(
+            """
+            SELECT n.community, count(*)
+            FROM edges e JOIN nodes n ON n.did = e.source_did
+            WHERE e.kind = 'repost' AND n.community IS NOT NULL
+            GROUP BY n.community
+            """
+        )
+        repost_rows = cur.fetchall()
+    communities = sorted({row[0] for row in post_rows} | {row[0] for row in repost_rows})
+    index = {community: position for position, community in enumerate(communities)}
+    labels = [f"Communauté {community}" for community in communities] + ["Posts", "Commentaires", "Reposts"]
+    links = []
+    for community, kind, count in post_rows:
+        target = {"post": len(communities), "comment": len(communities) + 1}.get(kind)
+        if target is not None:
+            links.append({"source": index[community], "target": target, "value": count})
+    for community, count in repost_rows:
+        links.append({"source": index[community], "target": len(communities) + 2, "value": count})
+    return {"labels": labels, "links": links}
 
 
 @app.get("/api/nodes/{did}")

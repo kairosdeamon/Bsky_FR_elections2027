@@ -66,6 +66,8 @@ Le **lexique** (`sentiment_fr`) compte les occurrences de mots positifs et néga
 | :--- | :--- |
 | `GET /api/health` | état PostgreSQL, Redis, Neo4j |
 | `GET /api/graph` | nœuds (communauté, position 3D, métriques) et arêtes |
+| `GET /api/sankey` | fluxes communities → posts/commentaires/reposts (volumes sur toute la période collectée), pour la vue Timeline en Sankey |
+| `GET /api/indicators` | indicateurs agrégés (nœuds, seeds, communautés, interactions, sentiment, comptes marqués) |
 | `GET /api/nodes/{did}` | fiche du compte, activité, sentiment agrégé, **posts et commentaires en texte intégral** avec score, label et source |
 
 Frontend (`static/index.html`, Plotly 2.35.2 **servi localement**) : graphe 3D explorable (rotation, zoom), **clic sur un nœud** ouvrant le panneau de détail avec sentiment, influence et listes de contenus.

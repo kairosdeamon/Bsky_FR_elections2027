@@ -44,7 +44,7 @@
     <span id="health" class="muted">chargement…</span>
     <span style="flex: 1"></span>
     <button id="view-full" class="view-btn active">Graphe complet</button>
-    <button id="view-imp" class="view-btn">Impersonators</button>
+    <button id="view-untrusted" class="view-btn">Untrusted profils</button>
     <button id="view-timeline" class="view-btn">Timeline</button>
     <button id="view-indicators" class="view-btn">Indicateurs</button>
     <a class="view-btn" href="https://github.com/kairosdeamon/Bsky_FR_elections2027/blob/main/docs/methodologie.md" target="_blank" rel="noopener noreferrer">Méthodologie</a>
@@ -220,48 +220,43 @@
     }
 
     function renderGraph(view) {
-      let nodes = graphData.nodes;
-      let edges = graphData.edges;
-      if (view === 'impersonators') {
-        nodes = nodes.filter(isFlagged);
-        const dids = new Set(nodes.map(node => node.did));
-        edges = edges.filter(edge => dids.has(edge.source) && dids.has(edge.target));
-      }
-      Plotly.react('graph', buildTraces(nodes, edges), layout, { responsive: true, displaylogo: false });
+      const nodes = view === 'untrusted'
+        ? graphData.nodes.filter(isFlagged)
+        : graphData.nodes.filter(node => !isFlagged(node));
+      Plotly.react('graph', buildTraces(nodes, graphData.edges), layout, { responsive: true, displaylogo: false });
     }
 
-    let timelineData = [];
+    let sankeyData = { labels: [], links: [] };
     let indicatorsData = {};
 
     function setView(view) {
-      const isGraph = view === 'full' || view === 'impersonators';
+      const isGraph = view === 'full' || view === 'untrusted';
       document.getElementById('graph').style.display = isGraph ? '' : 'none';
       document.getElementById('timeline').style.display = view === 'timeline' ? '' : 'none';
       document.getElementById('indicators').style.display = view === 'indicators' ? '' : 'none';
-      ['full', 'imp', 'timeline', 'indicators'].forEach(name => {
-        const active = (name === 'full' && view === 'full') || (name === 'imp' && view === 'impersonators') ||
-          (name === 'timeline' && view === 'timeline') || (name === 'indicators' && view === 'indicators');
-        document.getElementById(`view-${name}`).classList.toggle('active', active);
+      ['full', 'untrusted', 'timeline', 'indicators'].forEach(name => {
+        document.getElementById(`view-${name}`).classList.toggle('active', name === view);
       });
       if (isGraph) renderGraph(view);
-      if (view === 'timeline') renderTimeline();
+      if (view === 'timeline') renderSankey();
       if (view === 'indicators') renderIndicators();
     }
 
-    function renderTimeline() {
-      const days = timelineData.map(item => item.date);
-      Plotly.react('timeline', [
-        { type: 'bar', x: days, y: timelineData.map(item => item.posts), name: 'posts' },
-        { type: 'bar', x: days, y: timelineData.map(item => item.comments), name: 'commentaires' },
-        { type: 'scatter', mode: 'lines+markers', x: days, y: timelineData.map(item => item.avg_sentiment), name: 'sentiment moyen', yaxis: 'y2' },
-      ], {
-        margin: { l: 40, r: 40, b: 40, t: 30 },
+    function renderSankey() {
+      Plotly.react('timeline', [{
+        type: 'sankey',
+        orientation: 'h',
+        node: { label: sankeyData.labels, pad: 15, thickness: 20, color: '#7db7ff' },
+        link: {
+          source: sankeyData.links.map(link => link.source),
+          target: sankeyData.links.map(link => link.target),
+          value: sankeyData.links.map(link => link.value),
+          color: 'rgba(125, 183, 255, 0.25)',
+        },
+      }], {
+        margin: { l: 0, r: 0, b: 0, t: 0 },
         paper_bgcolor: '#0f1115', plot_bgcolor: '#0f1115',
         font: { color: '#e7e9ee' },
-        legend: { orientation: 'h' },
-        barmode: 'stack',
-        yaxis: { title: 'contents' },
-        yaxis2: { overlaying: 'y', side: 'right', range: [-1, 1], title: 'sentiment' },
       }, { responsive: true, displaylogo: false });
     }
 
@@ -295,19 +290,20 @@
       const healthData = await healthResponse.json();
       health.textContent = Object.entries(healthData).map(([key, value]) => `${key}: ${value}`).join(' · ');
       graphData = await graphResponse.json();
-      Plotly.newPlot('graph', buildTraces(graphData.nodes, graphData.edges), layout, { responsive: true, displaylogo: false });
+      const trustedNodes = graphData.nodes.filter(node => !isFlagged(node));
+      Plotly.newPlot('graph', buildTraces(trustedNodes, graphData.edges), layout, { responsive: true, displaylogo: false });
       document.getElementById('graph').on('plotly_click', event => {
         const point = event.points && event.points[0];
         if (point && point.customdata) showNode(point.customdata);
       });
       document.getElementById('view-full').onclick = () => setView('full');
-      document.getElementById('view-imp').onclick = () => setView('impersonators');
+      document.getElementById('view-untrusted').onclick = () => setView('untrusted');
       document.getElementById('view-timeline').onclick = () => setView('timeline');
       document.getElementById('view-indicators').onclick = () => setView('indicators');
-      const [timelineResponse, indicatorsResponse] = await Promise.all([fetch('/api/timeline'), fetch('/api/indicators')]);
-      timelineData = await timelineResponse.json();
+      const [sankeyResponse, indicatorsResponse] = await Promise.all([fetch('/api/sankey'), fetch('/api/indicators')]);
+      sankeyData = await sankeyResponse.json();
       indicatorsData = await indicatorsResponse.json();
-      renderTimeline();
+      renderSankey();
       renderIndicators();
     }
 

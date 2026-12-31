@@ -16,7 +16,7 @@ if os.getenv("BROWSER_TESTS") != "1":
 
 from playwright.sync_api import sync_playwright
 
-from tests.browser.mock_server import NODES, create_server, timeline_rows
+from tests.browser.mock_server import NODES, create_server, sankey_row
 from tests.browser.vision import marker_centers
 
 
@@ -124,27 +124,41 @@ def test_click_node_opens_panel(page):
     assert "LinkedIn" in panel_text
 
 
-def test_impersonators_view_isolates_flagged_nodes(page):
-    page.click("#view-imp")
-    page.wait_for_timeout(600)
-    visible = page.evaluate(
+def visible_dids(page):
+    return page.evaluate(
         "document.getElementById('graph').data.filter(t => t.customdata).flatMap(t => t.customdata)"
     )
+
+
+def test_graph_complet_shows_only_trusted_profiles(page):
+    trusted = page.evaluate(
+        "graphData.nodes.filter(n => n.role !== 'impersonator' && n.role !== 'non_official').map(n => n.did)"
+    )
+    assert set(visible_dids(page)) == set(trusted)
+
+
+def test_untrusted_view_isolates_flagged_nodes(page):
+    page.click("#view-untrusted")
+    page.wait_for_timeout(600)
     flagged = page.evaluate(
         "graphData.nodes.filter(n => n.role === 'impersonator' || n.role === 'non_official').map(n => n.did)"
     )
-    assert set(visible) == set(flagged)
+    assert set(visible_dids(page)) == set(flagged)
     assert len(flagged) == 2
 
 
-def test_timeline_view(page):
+def test_sankey_view(page):
     page.click("#view-timeline")
     page.wait_for_function(
         "document.getElementById('timeline').style.display !== 'none' && "
-        "document.getElementById('timeline').data && document.getElementById('timeline').data.length === 3"
+        "document.getElementById('timeline').data && "
+        "document.getElementById('timeline').data[0].type === 'sankey'"
     )
-    dates = page.evaluate("document.getElementById('timeline').data[0].x")
-    assert dates == [row["date"] for row in timeline_rows()]
+    expected = sankey_row()
+    labels = page.evaluate("document.getElementById('timeline').data[0].node.label")
+    assert labels == expected["labels"]
+    values = page.evaluate("document.getElementById('timeline').data[0].link.value")
+    assert sorted(values) == sorted(link["value"] for link in expected["links"])
 
 
 def test_indicators_view(page):
