@@ -15,7 +15,7 @@ Prototype expérimental d’analyse de médias sociaux par communautés pour la 
 
 ## Architecture
 
-- **Collecte** : API publique Bluesky (`getProfile`, `getAuthorFeed`, `getPostThread`, `getFollows`). Le firehose Jetstream a été testé, mais n’est pas utilisé dans cette version pour rester léger.
+- **Collecte** : API publique Bluesky (`getProfile`, `getAuthorFeed`, `getPostThread`, `getFollows`) pour la collecte par lots, et firehose **Jetstream** (`jetstream.py`) pour la collecte temps réel des posts des seeds (`wantedDids` + `wantedCollections`, reconnexion avec curseur `time_us`).
 - **PostgreSQL** : nœuds, contenus, liens et métriques.
 - **Redis** : cache des réponses API, file de qualification du sentiment et cache des qualifiers LLM (24 h).
 - **Sentiment** : qualificateur LLM Mistral (`sentiment.py`) derrière l’interface existante. Sans `MISTRAL_API_KEY`, ou en cas d’échec API, repli automatique sur le lexique `analysis.sentiment_fr`. La source (`llm` ou `lexicon`) est stockée dans `posts.sentiment_source` et exposée par l’API. Modèle configurable via `MISTRAL_MODEL` (défaut `mistral-small-latest`).
@@ -35,6 +35,12 @@ uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
 Pour le qualificateur LLM, exporter `MISTRAL_API_KEY` avant la collecte (optionnel : sans clé, le lexique est utilisé).
+
+Collecte temps réel Jetstream des posts des seeds, bornée dans le temps pour un test :
+
+```bash
+python jetstream.py --seconds 60
+```
 
 Ouvrir `http://127.0.0.1:8000`.
 
@@ -77,9 +83,8 @@ Le dépôt [ISCPIF/OpenPortability](https://github.com/ISCPIF/OpenPortability) e
 
 ## Base pour l’itération 1
 
-Le qualificateur LLM avec repli lexique est en place. Reste pour cette itération :
+Le qualificateur LLM avec repli lexique et la collecte temps réel Jetstream sont en place. Reste pour cette itération :
 
-- ajouter la collecte temps réel via Jetstream ;
 - étendre et vérifier la liste des seeds candidats/campagnes/partis ;
 - ajouter des tests navigateur pour le zoom, la rotation et le clic sur un nœud ;
 - ajouter des fixtures de données pour des tests d’intégration sans appel externe.
