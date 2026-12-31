@@ -1,0 +1,74 @@
+# Sources de Données & Pipelines de Collecte
+
+Toutes les données viennent de **sources publiques Bluesky**. Deux pipelines les ingèrent : une **collecte par lots** (`collector.py`) qui rebuild le corpus sur une fenêtre glissante, et une **collecte temps réel** (`jetstream.py`) qui consomme le firehose Jetstream pour les posts des seeds. Chaque écriture est un upsert idempotent sur l’identifiant source (DID pour les comptes, URI `at://` pour les contenus).
+
+---
+
+## 🌐 Sources Suivies
+
+| Source | Ressource | Ce qui est ingéré |
+| :--- | :--- | :--- |
+| API publique Bluesky (`public.api.bsky.app/xrpc/`) | `app.bsky.actor.getProfile` | Profils des seeds et des comptes suivis (DID, handle, nom, description) |
+| API publique Bluesky | `app.bsky.graph.getFollows` | Comptes suivis par chaque seed (liens `follow`) |
+| API publique Bluesky | `app.bsky.feed.getAuthorFeed` | Posts, reposts et commentaires des seeds sur la fenêtre `--days` |
+| API publique Bluesky | `app.bsky.feed.getPostThread` | Réponses aux posts originaux des seeds (profondeur 1) |
+| Jetstream (`wss://jetstream2.bsky.app/subscribe`) | flux temps réel, filtres `wantedDids` + `wantedCollections=app.bsky.feed.post` | Posts et commentaires **nouveaux** des seeds, au fil de l’eau |
+| `seeds.json` (versionné) | liste curatée à la main | Comptes seeds : candidats, campagnes, partis, avec `entity_type`, `party`, `role` |
+
+Les comptes sans compte Bluesky officiel vérifiable, et ceux portant un label d’imposture ou explicitement marqués non officiels, sont **exclus** de `seeds.json`. La liste documente les choix de curation ; elle peut être adaptée sans modifier le pipeline.
+
+---
+
+## 📦 Collecte par Lots — `collector.py`
+
+Commande : `python collector.py --days 14`. Le déroulé d’un passage :
+
+1. **Initialisation** : schéma PostgreSQL, ping Redis et Neo4j (`init_db`) ; ouverture d’un run `collection_runs` (`started_at`, `days`, `status = running`) ;
+2. **Reset du corpus** : `TRUNCATE edges, posts, nodes` — chaque passage reconstruit le corpus sur la fenêtre ;
+3. **Pour chaque seed**, dans l’ordre de `seeds.json` :
+   - résolution du profil (`getProfile`) et upsert du nœud ;
+   - lecture des **100 premiers follows** et création des liens `follow` ;
+   - parcours paginé de l’`author feed` (curseur), jusqu’à `--max-pages` pages ou jusqu’à la borne `--days` ; upsert des posts, arêtes `repost` et `reply`, compteurs `posts` / `reposts` / `comments` ;
+   - pour `--max-threads` posts originaux, lecture du thread (profondeur 1) et upsert de `--max-replies` réponses maximum ;
+   - **un échec de seed est journalisé et n’arrête pas le passage** ;
+4. **Qualification du sentiment** de tous les posts sans score (`process_sentiment_queue`, voir [Analyse & enrichissement](analyse-et-enrichissement.md)) ;
+5. **Analyse du graphe** : communautés, métriques, positions 3D, écriture PostgreSQL et refresh Neo4j ;
+6. **Clôture du run** : `collection_runs` passe à `completed` avec les volumes (seeds, nœuds, arêtes, contenus, posts, reposts, commentaires), ou à `failed` avec l’erreur.
+
+---
+
+## 📡 Collecte Temps Réel — `jetstream.py`
+
+Commande : `python jetstream.py --seconds 60`. Le déroulé :
+
+1. **Résolution des seeds** : chaque handle de `seeds.json` est résolue en DID via `getProfile` (les échecs sont journalisés) ; les profils sont upsertés comme dans la collecte par lots ;
+2. **Subscription Jetstream** avec `wantedCollections=app.bsky.feed.post` et un paramètre `wantedDids` par seed : le filtrage est fait **côté serveur**, le flux ne transporte que les contenus utiles ;
+3. **Pour chaque message** `kind = commit`, `operation = create` : conversion en post (`at://{repo}/app.bsky.feed.post/{rkey}`, `indexedAt` déduit de `time_us`), upsert, arête `reply` si le record porte un parent, handle résolu depuis la table `nodes` ;
+4. **Reprise sur coupure** : en cas d’erreur WebSocket ou réseau, reconnexion avec le **curseur `time_us`** du dernier message lu, après 2 s d’attente — aucun post lu n’est perdu, aucun n’est compté deux fois (upsert) ;
+5. **Clôture** : à l’échéance `--seconds` ou sur interrupt, le run `collection_runs` est clôturé avec les compteurs `posts` et `comments`.
+
+---
+
+## 🔁 Retries, Cache et Bornages
+
+| Mécanisme | Comportement |
+| :--- | :--- |
+| Retries API Bluesky | 3 tentatives, timeout 30 s, backoff `2^attempt` secondes (1 s puis 2 s) |
+| Cache Redis des réponses API | clé par endpoint + paramètres, TTL 300 s par défaut |
+| Cache Redis des sentiments LLM | clé `sentiment:llm:<sha256(text)>`, TTL 24 h |
+| Bornes de collecte (lots) | `--days` (14), `--max-pages` (10), `--max-threads` (20), `--max-replies` (50) |
+| Borne de collecte (temps réel) | `--seconds` (60) |
+
+---
+
+## 🕒 Traçabilité — `collection_runs`
+
+| Colonne | Rôle |
+| :--- | :--- |
+| `started_at`, `finished_at` | bornes du passage |
+| `days` | fenêtre demandée (lots) ; `NULL` pour le temps réel |
+| `status` | `running`, `completed` ou `failed` |
+| `seeds`, `nodes`, `edges`, `contents`, `posts`, `reposts`, `comments` | volumes constatés |
+| `error` | message d’erreur en cas d’échec |
+
+Voir le détail des tables dans le schéma de `db.py`.

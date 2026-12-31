@@ -1,0 +1,79 @@
+# Méthodologie — Bsky_FR_elections2027
+
+**Bsky_FR_elections2027** est un prototype expérimental d’analyse de médias sociaux par communautés pour la présidentielle française 2027, à partir de **données publiques Bluesky**. Il explore, à petite échelle et en lecture seule, le croisement de deux approches : l’**annotation de contenus par LLM** (sentiment des posts et commentaires) et l’**analyse de graphes de communautés** héritée des travaux du Politoscope / ISC-PIF. La documentation de cette méthodologie suit le modèle de [CLAIR.vote Docs](https://docs.clair.vote/) : principes explicites, inventaires en tableaux, déroulés des pipelines et limites assumées.
+
+---
+
+## 🎯 Vision & Principes Déontologiques
+
+### 1. Données Publiques, Lecture Seule
+- Seules les données **publiques** de Bluesky sont collectées (posts, replies, reposts, follows, profils) ;
+- aucune action authentifiée, aucun message privé, aucun compte utilisateur ;
+- les services locaux sont publiés uniquement sur `127.0.0.1`, avec des identifiants `local-dev-only` à changer avant tout usage non local.
+
+### 2. Neutralité et Descriptivité
+- Aucun commentaire partisan ou jugement politique n’est produit ;
+- le sentiment est une **mesure descriptive** du ton d’un contenu, pas une qualification de ses auteurs ; sa source (`llm` ou `lexicon`) est stockée et exposée ;
+- les métriques d’influence (fidélité, interférence) sont des **proxys** calculés sur les interactions collectées, pas des mesures de pouvoir.
+
+### 3. Traçabilité des Données
+- Chaque compte conserve son **DID** et chaque contenu son **URI** Bluesky (`at://…`), de quoi remonter à l’original ;
+- chaque collecte est tracée dans `collection_runs` (période, statut, volumes, erreur) ;
+- chaque sentiment porte sa **source** (`posts.sentiment_source`) ;
+- la curation des comptes seeds est documentée dans `seeds.json`.
+
+### 4. Sobriété et Reproductibilité
+- Les collectes sont **bornées** (`--days`, `--max-pages`, `--max-threads`, `--max-replies`, `--seconds`) pour rester légères ;
+- les appels sont mis en **cache** (Redis) et retentés avec **backoff** ;
+- la CI ne dépend ni de l’API Bluesky ni de l’API Mistral : les tests externes sont mockés.
+
+---
+
+## 🏗️ Architecture Globale
+
+```mermaid
+flowchart TD
+  subgraph Sources["Sources publiques Bluesky"]
+    API["API publique XRPC<br/>getProfile, getAuthorFeed,<br/>getPostThread, getFollows"]
+    JET["Jetstream<br/>firehose temps réel"]
+  end
+  subgraph Collecte["Pipelines de collecte"]
+    BATCH["collector.py<br/>collecte par lots"]
+    RT["jetstream.py<br/>collecte temps réel"]
+  end
+  subgraph Stockage["Stockage centralisé"]
+    PG[("PostgreSQL<br/>nodes, posts, edges,<br/>collection_runs")]
+    RD[("Redis<br/>cache API, file de sentiment,<br/>cache LLM 24 h")]
+    N4[("Neo4j<br/>graphe des comptes<br/>et interactions")]
+  end
+  subgraph Analyse["Analyse & enrichissement"]
+    SENT["Sentiment<br/>LLM Mistral + repli lexique"]
+    COMM["Communautés<br/>Louvain + métriques + layout 3D"]
+  end
+  subgraph Diffusion["Diffusion"]
+    FASTAPI["API FastAPI<br/>127.0.0.1:8000"]
+    WEB["Frontend Plotly 3D<br/>clic sur un nœud"]
+  end
+  API -->|lots| BATCH
+  JET -->|temps réel| RT
+  BATCH -->|upsert| PG
+  RT -->|upsert| PG
+  BATCH -->|cache| RD
+  PG --> SENT
+  SENT -->|score, label, source| PG
+  PG --> COMM
+  COMM -->|communauté, métriques, x/y/z| PG
+  PG -->|refresh complet| N4
+  PG --> FASTAPI
+  FASTAPI --> WEB
+```
+
+---
+
+## 📑 Sommaire de la Méthodologie
+
+| Page | Contenu |
+| :--- | :--- |
+| [Sources & collectes](sources-et-collectes.md) | API Bluesky, Jetstream, curation des seeds, déroulés des pipelines, retries, bornages, `collection_runs` |
+| [Analyse & enrichissement](analyse-et-enrichissement.md) | Graphe, communautés Louvain, métriques, sentiment lexique + LLM, stockage, API et frontend |
+| [Qualité, contrôles & limites](qualite-et-limites.md) | Tests et CI, garde-fous en place, limites assumées, références méthodologiques |
