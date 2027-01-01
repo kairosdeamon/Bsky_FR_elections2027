@@ -394,8 +394,10 @@ def analyse_and_store(cur, nodes, edges):
     graph = build_graph(nodes, edges)
     if graph.number_of_edges() == 0:
         communities = [{node} for node in graph.nodes]
+        modularity = 0.0
     else:
         communities = nx.community.louvain_communities(graph, weight="weight", seed=42)
+        modularity = nx.community.modularity(graph, communities, weight="weight")
     node_community, metrics = community_metrics(graph, communities, edges)
     positions = layout_graph(graph)
     for node in nodes:
@@ -415,7 +417,7 @@ def analyse_and_store(cur, nodes, edges):
                 did,
             ),
         )
-    return node_community, metrics
+    return node_community, metrics, modularity
 
 
 def publish_neo4j(driver, nodes, edges, node_community, metrics):
@@ -525,7 +527,8 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
                 {"source_did": row[0], "target_did": row[1], "kind": row[2], "ref_uri": row[3]}
                 for row in cur.fetchall()
             ]
-            node_community, metrics = analyse_and_store(cur, nodes, edges)
+            node_community, metrics, modularity = analyse_and_store(cur, nodes, edges)
+            stats["modularity"] = modularity
             cur.execute("SELECT count(*) FROM nodes")
             stats["nodes"] = cur.fetchone()[0]
             cur.execute("SELECT count(*) FROM edges")

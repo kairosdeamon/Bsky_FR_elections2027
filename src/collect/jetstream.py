@@ -175,7 +175,8 @@ def finalize(cur, cache, stats):
         {"source_did": row[0], "target_did": row[1], "kind": row[2], "ref_uri": row[3]}
         for row in cur.fetchall()
     ]
-    node_community, metrics = analyse_and_store(cur, nodes, edges)
+    node_community, metrics, modularity = analyse_and_store(cur, nodes, edges)
+    stats["modularity"] = modularity
     cur.execute("SELECT count(*) FROM nodes")
     stats["nodes"] = cur.fetchone()[0]
     cur.execute("SELECT count(*) FROM edges")

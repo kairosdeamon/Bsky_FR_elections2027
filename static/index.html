@@ -177,7 +177,12 @@
           }
           if (node.description) panel.appendChild(el('p', node.description));
 
-          panel.appendChild(el('h3', 'Sentiment (lexique FR, prototype)'));
+          const sentimentSources = (data.sentiment && data.sentiment.sources) || {};
+          const methods = Object.keys(sentimentSources);
+          const methodLabel = methods.length
+            ? methods.map(source => source === 'llm' ? 'LLM' : 'lexique FR').join(' + ')
+            : 'lexique FR';
+          panel.appendChild(el('h3', `Sentiment (${methodLabel}, prototype)`));
           const sentiment = data.sentiment;
           panel.appendChild(el('div', `Moyenne ${Number(sentiment.average || 0).toFixed(2)} · +${sentiment.positive} / −${sentiment.negative} / =${sentiment.neutral}`));
 
@@ -185,20 +190,27 @@
           const metrics = node.metrics || {};
           const activity = data.activity || {};
           const table = el('table');
+          const allNodes = (graphData && graphData.nodes) || [];
+          const ranked = [...allNodes].sort((a, b) => ((b.metrics || {}).pagerank ?? 0) - ((a.metrics || {}).pagerank ?? 0));
+          const rank = ranked.findIndex(item => item.did === node.did) + 1;
           const rows = [
-            ['Posts', activity.post || 0],
-            ['Commentaires', activity.comment || 0],
-            ['Reposts', activity.repost || 0],
-            ['Follows émis', activity.follow || 0],
-            ['Réponses reçues', activity.replies_received || 0],
-            ['Degré', metrics.degree || 0],
-            ['Centralité', Number(metrics.centrality || 0).toFixed(3)],
-            ['Fidélité communauté', metrics.loyalty == null ? '—' : `${Math.round(metrics.loyalty * 100)} %`],
-            ['Interactions inter-communautés', metrics.interference == null ? '—' : `${Math.round(metrics.interference * 100)} %`],
+            ['Posts', activity.post || 0, 'Posts originaux collectés sur la période'],
+            ['Commentaires', activity.comment || 0, 'Commentaires (réponses) collectés'],
+            ['Reposts', activity.repost || 0, 'Reposts collectés'],
+            ['Follows émis', activity.follow || 0, 'Comptes suivis par ce compte'],
+            ['Réponses reçues', activity.replies_received || 0, 'Nombre exact de commentaires reçus (comptage complet, non plafonné)'],
+            ['Degré', metrics.degree || 0, 'Nombre de liens du compte dans le graphe collecté'],
+            ['Centralité', Number(metrics.centrality || 0).toFixed(3), 'Centralité de degré : part des liens directs du nœud, normalisée'],
+            ['Rang PageRank', rank ? `#${rank} / ${ranked.length}` : '—', `Rang du PageRank (influence de diffusion) ; effectif de base : ${ranked.length} comptes`],
+            ['Fidélité communauté', metrics.loyalty == null ? '—' : `${Math.round(metrics.loyalty * 100)} %`, 'Part des interactions (réponses/reposts) internes à la communauté ; — si aucune interaction collectée'],
+            ['Interactions inter-communautés', metrics.interference == null ? '—' : `${Math.round(metrics.interference * 100)} %`, 'Part des interactions vers d’autres communautés'],
+            ['Interactions analysées', (metrics.internal_interactions || 0) + (metrics.external_interactions || 0), 'Effectif de base des proxys fidélité / interférence'],
           ];
-          rows.forEach(([label, value]) => {
+          rows.forEach(([label, value, title]) => {
             const row = el('tr');
-            row.appendChild(el('td', label));
+            const labelCell = el('td', label);
+            if (title) labelCell.title = title;
+            row.appendChild(labelCell);
             row.appendChild(el('td', String(value)));
             table.appendChild(row);
           });
@@ -466,10 +478,16 @@
       const edges = indicatorsData.edges || {};
       const cards = [
         ['Nœuds', indicatorsData.nodes ?? 0],
-        ['Seeds', indicatorsData.seeds ?? 0],
+        ['Seeds fiables', `${indicatorsData.seeds_reliable ?? indicatorsData.seeds ?? 0} / ${indicatorsData.seeds ?? 0}`],
+        ['Candidats déclarés couverts', `${indicatorsData.candidates_declared ?? 0} / ${indicatorsData.candidates_total ?? '—'}`],
         ['Communautés', indicatorsData.communities ?? 0],
-        ['Contents', indicatorsData.posts ?? 0],
-        ['Interactions', Object.values(edges).reduce((sum, value) => sum + value, 0)],
+        ['Modularité', indicatorsData.modularity == null ? '—' : Number(indicatorsData.modularity).toFixed(3)],
+        ['Contenus', indicatorsData.posts ?? 0],
+        ['Posts', indicatorsData.contents_by_kind?.post ?? 0],
+        ['Commentaires', indicatorsData.contents_by_kind?.comment ?? 0],
+        ['Follows', edges.follow ?? 0],
+        ['Réponses (réplies)', edges.reply ?? 0],
+        ['Reposts', edges.repost ?? 0],
         ['Sentiment moyen', indicatorsData.sentiment_avg == null ? 'Non mesuré' : Number(indicatorsData.sentiment_avg).toFixed(2)],
         ['Positive / négative / neutre', `${indicatorsData.positive || 0} / ${indicatorsData.negative || 0} / ${indicatorsData.neutral || 0}`],
         ['Imposteurs & non-officiels', indicatorsData.flagged ?? 0],
@@ -481,12 +499,42 @@
         grid.appendChild(card);
       });
       container.appendChild(grid);
-      container.appendChild(el('p', Object.entries(edges).map(([kind, count]) => `${kind} : ${count}`).join(' · '), 'muted'));
+      const communities = indicatorsData.communities_detail || [];
+      if (communities.length) {
+        container.appendChild(el('p', `Communautés (taille) : ${communities.map(entry => `${entry.label} (${entry.size})`).join(' · ')}`, 'muted'));
+      }
+      const sentimentRows = indicatorsData.sentiment_by_community || [];
+      if (sentimentRows.length) {
+        container.appendChild(el('h3', 'Sentiment par communauté (effectif et méthode)'));
+        const table = el('table');
+        const head = el('tr');
+        ['Communauté', 'Effectif', 'Moyenne', '+ / − / =', 'Méthode'].forEach(label => head.appendChild(el('th', label)));
+        table.appendChild(head);
+        sentimentRows.forEach(entry => {
+          const row = el('tr');
+          row.appendChild(el('td', entry.label));
+          row.appendChild(el('td', String(entry.count)));
+          row.appendChild(el('td', entry.average == null ? 'Non mesuré' : Number(entry.average).toFixed(2)));
+          row.appendChild(el('td', `+${entry.positive} / −${entry.negative} / =${entry.neutral}`));
+          const sources = Object.entries(entry.sources || {}).map(([source, count]) => `${source} : ${count}`).join(', ');
+          row.appendChild(el('td', sources || '—'));
+          table.appendChild(row);
+        });
+        container.appendChild(table);
+      }
       const coverage = Object.entries(indicatorsData.sentiment_coverage || {}).map(([source, count]) => `${source} : ${count}`).join(' · ');
       const sentimentNote = indicatorsData.sentiment_avg == null
         ? `Moyenne globale masquée : précision non mesurée sur échantillon annoté. Sources : ${coverage || 'aucune'}.`
         : `Précision mesurée sur ${indicatorsData.sentiment_quality?.annotated ?? '?'} contenus annotés. Sources : ${coverage || 'aucune'}.`;
       container.appendChild(el('p', sentimentNote, 'muted'));
+      const run = indicatorsData.last_run;
+      if (run) {
+        const truncations = Object.entries(run.truncations || {}).filter(([, value]) => value).map(([key, value]) => `${key} : ${value}`).join(', ');
+        const failed = (run.failed_seeds || []).length ? ` · seeds en échec : ${run.failed_seeds.join(', ')}` : '';
+        container.appendChild(el('p', `Dernière collecte #${run.id} : ${run.finished_at || ''} · fenêtre ${run.days} j · statut ${run.status}${failed}${truncations ? ` · troncatures : ${truncations}` : ''}`, 'muted'));
+      } else {
+        container.appendChild(el('p', 'Aucune collecte tracée.', 'muted'));
+      }
     }
 
     async function load() {

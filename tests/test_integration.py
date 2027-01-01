@@ -173,6 +173,24 @@ def test_sankey_api_contract(monkeypatch):
     assert client.get("/api/sankey", params={"from": "not-a-date"}).status_code == 422
 
 
+def test_indicators_extended_and_node_sentiment_source(monkeypatch):
+    _collect(monkeypatch, force=True)
+    client = TestClient(app)
+    response = client.get("/api/indicators")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["contents_by_kind"]
+    assert payload["candidates_total"] == 15
+    assert payload["seeds_reliable"] <= payload["seeds"]
+    assert payload["communities_detail"]
+    assert payload["modularity"] is not None
+    assert payload["sentiment_by_community"]
+    assert payload["last_run"]["status"] in {"completed", "partial"}
+    did = client.get("/api/graph").json()["nodes"][0]["did"]
+    detail = client.get(f"/api/nodes/{did}").json()
+    assert detail["sentiment"]["sources"]
+
+
 def test_timeline_api_series(monkeypatch):
     _collect(monkeypatch, force=True)
     client = TestClient(app)

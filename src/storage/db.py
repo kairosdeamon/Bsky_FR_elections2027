@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS collection_runs (
 ALTER TABLE collection_runs ADD COLUMN IF NOT EXISTS params_key TEXT;
 ALTER TABLE collection_runs ADD COLUMN IF NOT EXISTS failed_seeds JSONB;
 ALTER TABLE collection_runs ADD COLUMN IF NOT EXISTS truncations JSONB;
+ALTER TABLE collection_runs ADD COLUMN IF NOT EXISTS modularity DOUBLE PRECISION;
 CREATE TABLE IF NOT EXISTS jetstream_state (
     id INTEGER PRIMARY KEY,
     last_time_us BIGINT
@@ -297,7 +298,8 @@ def finish_collection_run(run_id, status, stats=None, error=None, failed_seeds=N
                     UPDATE collection_runs
                     SET finished_at = now(), status = %s, seeds = %s, nodes = %s,
                         edges = %s, contents = %s, posts = %s, reposts = %s, comments = %s,
-                        failed_seeds = %s::jsonb, truncations = %s::jsonb
+                        failed_seeds = %s::jsonb, truncations = %s::jsonb,
+                        modularity = %s
                     WHERE id = %s
                     """,
                     (
@@ -318,6 +320,7 @@ def finish_collection_run(run_id, status, stats=None, error=None, failed_seeds=N
                                 "follows": stats.get("follows_truncated", 0),
                             }
                         ),
+                        stats.get("modularity"),
                         run_id,
                     ),
                 )

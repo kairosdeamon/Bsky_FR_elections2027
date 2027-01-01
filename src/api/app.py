@@ -144,20 +144,113 @@ def indicators():
         coverage = {source or "inconnu": count for source, count in cur.fetchall()}
         cur.execute("SELECT annotated, precision FROM sentiment_quality ORDER BY measured_at DESC LIMIT 1")
         quality = cur.fetchone()
+        cur.execute("SELECT kind, count(*) FROM posts GROUP BY kind")
+        contents_by_kind = {kind: count for kind, count in cur.fetchall()}
+        cur.execute("SELECT count(*) FROM nodes WHERE is_seed AND (role IS NULL OR role NOT IN ('impersonator', 'non_official'))")
+        seeds_reliable = cur.fetchone()[0]
+        cur.execute("SELECT count(*) FROM nodes WHERE candidature_declaree")
+        candidates_declared = cur.fetchone()[0]
+        cur.execute("SELECT community, count(*) FROM nodes WHERE community IS NOT NULL GROUP BY community ORDER BY community")
+        community_sizes = cur.fetchall()
+        cur.execute(
+            """
+            SELECT community, handle FROM nodes
+            WHERE community IS NOT NULL AND is_seed AND handle IS NOT NULL
+            ORDER BY community, COALESCE((metrics->>'weighted_degree')::float, 0) DESC, handle
+            """
+        )
+        main_seeds = {}
+        for community, handle in cur.fetchall():
+            main_seeds.setdefault(community, handle)
+        cur.execute(
+            "SELECT modularity FROM collection_runs WHERE status IN ('completed', 'partial') AND modularity IS NOT NULL ORDER BY id DESC LIMIT 1"
+        )
+        modularity_row = cur.fetchone()
+        cur.execute(
+            """
+            SELECT n.community, count(*), coalesce(avg(p.sentiment_score), 0),
+                   count(*) FILTER (WHERE p.sentiment_label = 'positive'),
+                   count(*) FILTER (WHERE p.sentiment_label = 'negative'),
+                   count(*) FILTER (WHERE p.sentiment_label = 'neutral')
+            FROM posts p JOIN nodes n ON n.did = p.did
+            WHERE n.community IS NOT NULL
+            GROUP BY n.community
+            """
+        )
+        sentiment_rows = cur.fetchall()
+        cur.execute(
+            """
+            SELECT n.community, p.sentiment_source, count(*)
+            FROM posts p JOIN nodes n ON n.did = p.did
+            WHERE n.community IS NOT NULL
+            GROUP BY n.community, p.sentiment_source
+            """
+        )
+        sentiment_sources_rows = cur.fetchall()
+        cur.execute(
+            "SELECT id, finished_at, days, status, failed_seeds, truncations FROM collection_runs ORDER BY id DESC LIMIT 1"
+        )
+        last_run_row = cur.fetchone()
     measured = bool(quality and quality[0])
+    candidates_total = sum(
+        1
+        for seed in json.loads((BASE_DIR / "seeds.json").read_text(encoding="utf-8"))
+        if seed.get("candidature_declaree")
+    )
+    sources_by_community = {}
+    for community, source, count in sentiment_sources_rows:
+        sources_by_community.setdefault(community, {})[source or "inconnu"] = count
+    sentiment_by_community = [
+        {
+            "community": row[0],
+            "label": main_seeds.get(row[0]) or f"Communauté {row[0]}",
+            "count": row[1],
+            "average": row[2] if measured else None,
+            "positive": row[3],
+            "negative": row[4],
+            "neutral": row[5],
+            "sources": sources_by_community.get(row[0], {}),
+        }
+        for row in sentiment_rows
+    ]
+    last_run = None
+    if last_run_row:
+        last_run = {
+            "id": last_run_row[0],
+            "finished_at": str(last_run_row[1]) if last_run_row[1] else None,
+            "days": last_run_row[2],
+            "status": last_run_row[3],
+            "failed_seeds": last_run_row[4] or [],
+            "truncations": last_run_row[5] or {},
+        }
     return {
         "nodes": nodes,
         "seeds": seeds,
+        "seeds_reliable": seeds_reliable,
+        "candidates_declared": candidates_declared,
+        "candidates_total": candidates_total,
         "communities": communities,
+        "communities_detail": [
+            {
+                "id": community,
+                "label": main_seeds.get(community) or f"Communauté {community}",
+                "size": size,
+            }
+            for community, size in community_sizes
+        ],
+        "modularity": modularity_row[0] if modularity_row else None,
         "flagged": flagged,
         "edges": edges,
         "posts": row[0],
+        "contents_by_kind": contents_by_kind,
         "sentiment_avg": row[1] if measured else None,
         "sentiment_avg_status": "mesure" if measured else "nonMesure",
         "sentiment_coverage": coverage,
         "sentiment_quality": (
             {"annotated": quality[0], "precision": quality[1]} if measured else None
         ),
+        "sentiment_by_community": sentiment_by_community,
+        "last_run": last_run,
         "positive": row[2],
         "negative": row[3],
         "neutral": row[4],
@@ -445,6 +538,11 @@ def node_detail(did: str):
             (did,),
         )
         sentiment = cur.fetchone()
+        cur.execute(
+            "SELECT sentiment_source, count(*) FROM posts WHERE did = %s GROUP BY sentiment_source",
+            (did,),
+        )
+        sentiment_sources = {source or "inconnu": count for source, count in cur.fetchall()}
     return {
         "node": node,
         "activity": activity,
@@ -453,6 +551,7 @@ def node_detail(did: str):
             "positive": sentiment[1],
             "negative": sentiment[2],
             "neutral": sentiment[3],
+            "sources": sentiment_sources,
         },
         "posts": posts,
         "comments": comments,

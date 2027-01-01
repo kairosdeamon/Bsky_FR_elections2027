@@ -130,8 +130,10 @@ def test_click_node_opens_panel(page):
     panel_text = page.locator("#panel").inner_text()
     assert "Alice Candidate" in panel_text
     assert "Sentiment" in panel_text
+    assert "lexique FR" in panel_text
     assert "Influence" in panel_text
     assert "LinkedIn" in panel_text
+    assert "Rang PageRank" in panel_text
 
 
 def test_follows_hidden_by_default_and_toggle(page):
@@ -281,6 +283,22 @@ def test_indicators_view(page):
     cards = page.locator("#indicators .indicator-card").all_text_contents()
     assert any("Nœuds" in card and str(len(NODES)) in card for card in cards)
     assert any("Imposteurs" in card and "2" in card for card in cards)
+
+
+def test_indicators_detail_F5(page):
+    """F5 : indicateurs ventilés, seeds fiables, modularité, sentiment par communauté, dernière collecte."""
+    page.click("#view-indicators")
+    page.wait_for_selector("#indicators .indicator-card")
+    cards = page.locator("#indicators .indicator-card").all_text_contents()
+    assert any("Seeds fiables" in card for card in cards)
+    assert any("Candidats déclarés couverts" in card for card in cards)
+    assert any("Modularité" in card for card in cards)
+    assert any("Follows" in card for card in cards)
+    assert any("Réponses (réplies)" in card for card in cards)
+    text = page.locator("#indicators").inner_text()
+    assert "Sentiment par communauté" in text
+    assert "Méthode" in text
+    assert "Dernière collecte" in text
 
 
 def test_nodes_spacing_no_overlap(page):

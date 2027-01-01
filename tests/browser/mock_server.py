@@ -187,13 +187,60 @@ def indicator_row():
     edges = defaultdict(int)
     for edge in EDGES:
         edges[edge["kind"]] += 1
+    contents_by_kind = defaultdict(int)
+    for post in POSTS:
+        contents_by_kind[post["kind"]] += 1
+    labels_map = community_labels()
+    node_community = {node["did"]: node["community"] for node in NODES}
+    communities_detail = [
+        {
+            "id": community,
+            "label": labels_map[community],
+            "size": sum(1 for node in NODES if node["community"] == community),
+        }
+        for community in sorted({node["community"] for node in NODES})
+    ]
+    sentiment_by_community = []
+    for community in sorted({node["community"] for node in NODES}):
+        posts_c = [post for post in POSTS if node_community.get(post["did"]) == community]
+        labels_c = defaultdict(int)
+        for post in posts_c:
+            labels_c[post["sentiment_label"]] += 1
+        sentiment_by_community.append({
+            "community": community,
+            "label": labels_map[community],
+            "count": len(posts_c),
+            "average": None,
+            "positive": labels_c["positive"],
+            "negative": labels_c["negative"],
+            "neutral": labels_c["neutral"],
+            "sources": {"lexicon": len(posts_c)},
+        })
     return {
         "nodes": len(NODES),
         "seeds": sum(1 for node in NODES if node["is_seed"]),
+        "seeds_reliable": sum(
+            1 for node in NODES
+            if node["is_seed"] and node["role"] not in {"impersonator", "non_official"}
+        ),
+        "candidates_declared": sum(1 for node in NODES if node.get("candidature_declaree")),
+        "candidates_total": 2,
         "communities": len({node["community"] for node in NODES}),
+        "communities_detail": communities_detail,
+        "modularity": 0.42,
         "flagged": sum(1 for node in NODES if node["role"] in {"impersonator", "non_official"}),
         "edges": dict(edges),
         "posts": len(POSTS),
+        "contents_by_kind": dict(contents_by_kind),
+        "sentiment_by_community": sentiment_by_community,
+        "last_run": {
+            "id": 1,
+            "finished_at": "2026-12-31T10:00:00+00:00",
+            "days": 14,
+            "status": "completed",
+            "failed_seeds": [],
+            "truncations": {},
+        },
         "sentiment_avg": None,
         "sentiment_avg_status": "nonMesure",
         "sentiment_coverage": {"lexicon": len(POSTS)},
@@ -221,6 +268,7 @@ def node_detail(did):
         "sentiment": {
             "average": round(sum(scores) / len(scores), 4) if scores else 0,
             "positive": labels["positive"], "negative": labels["negative"], "neutral": labels["neutral"],
+            "sources": {"lexicon": len(scores)},
         },
         "posts": posts,
         "comments": comments,
