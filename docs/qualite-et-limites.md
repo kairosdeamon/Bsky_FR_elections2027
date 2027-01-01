@@ -14,7 +14,7 @@ python -m pytest -q
 | :--- | :--- | :--- |
 | Tests unitaires | graphe et métriques (`test_analysis.py`), qualificateur sentiment mocké (`test_sentiment.py`), conversion des messages Jetstream et stockage mocké (`test_jetstream.py`) | aucun réseau, aucun service |
 | Tests de smoke | santé des services et API `/api/health`, `/api/graph` avec TestClient (`test_smoke.py`) | PostgreSQL, Redis, Neo4j réels |
-| CI (GitHub Actions, runner self-hosted) | démarrage des services par Docker Compose, installation des dépendances, `python -m pytest -q` | Docker Compose local au runner |
+| CI (GitHub Actions, runner hébergé `ubuntu-latest`) | démarrage des services par Docker Compose, installation des dépendances, `python -m pytest -q` | Docker Compose fourni par le runner GitHub |
 | Tests navigateur (`tests/browser`, lancés avec `BROWSER_TESTS=1`) | frontend contre API mockée à fixtures : rotation, zoom, survol, clic, profils de confiance, vue Untrusted profils, écartement des nœuds, Sankey inter-communautés (hover et curseur de dates), dashboard indicateurs | Chromium via Playwright + `tests/browser/requirements.txt` ; ignorés en CI classique |
 
 Limite des tests navigateur automatisés : sous Chromium/CDP (SwiftShader), l’émission `plotly_click` ne se produit pas avec les événements souris automatisés, bien que le picking 3D fonctionne (hover réel validé). Le test du clic émet donc l’événement Plotly pour vérifier le câblage clic → panneau ; la validation du clic réel reste à faire manuellement dans un navigateur.
@@ -35,7 +35,8 @@ La CI ne dépend **ni de l’API Bluesky ni de l’API Mistral** : les appels ex
 | Cache Redis (API, LLM) | moins d’appels externes, coûts et latences bornés |
 | Upserts sur identifiants sources (DID, URI) | ré-exécutions idempotentes, pas de doublons |
 | `collection_runs` | chaque passage est traçable (statut, volumes, erreur) |
-| Cache de collecte par paramètres (`params_key`) | une collecte identique est réutilisée depuis la base ; `--force` force une recollecte |
+| Cache de collecte par paramètres (`params_key` + date de fenêtre) | réutilisation uniquement si le **dernier run** est `completed` avec la même clé ; `--force` force une recollecte |
+| Licence | GNU AGPL v3 (`LICENSE`) ; les dépendances tierces conservent leurs licences |
 | `posts.sentiment_source` | la part de sentiment produit par LLM est auditable |
 | Services sur `127.0.0.1`, identifiants `local-dev-only` | aucune exposition publique par défaut |
 

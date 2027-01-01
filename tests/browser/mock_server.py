@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlparse
 
 ROOT = Path(__file__).parent.parent.parent
 
@@ -43,15 +43,15 @@ for index, (node, position) in enumerate(zip(NODES, POSITIONS)):
 
 EDGES = [
     {"source": "did:plc:alice", "target": "did:plc:bob", "kind": "follow", "ref": "did:plc:bob"},
-    {"source": "did:plc:carol", "target": "did:plc:alice", "kind": "reply", "ref": "at://did:plc:carol/app.bsky.feed.post/1"},
-    {"source": "did:plc:dave", "target": "did:plc:alice", "kind": "repost", "ref": "at://did:plc:dave/app.bsky.feed.post/2"},
-    {"source": "did:plc:erin", "target": "did:plc:carol", "kind": "reply", "ref": "at://did:plc:erin/app.bsky.feed.post/3"},
+    {"source": "did:plc:carol", "target": "did:plc:alice", "kind": "reply", "ref": "at://did:plc:carol/app.bsky.feed.post/1", "date": "2026-12-21"},
+    {"source": "did:plc:dave", "target": "did:plc:alice", "kind": "repost", "ref": "at://did:plc:dave/app.bsky.feed.post/2", "date": "2026-12-22"},
+    {"source": "did:plc:erin", "target": "did:plc:carol", "kind": "reply", "ref": "at://did:plc:erin/app.bsky.feed.post/3", "date": "2026-12-23"},
     {"source": "did:plc:frank", "target": "did:plc:bob", "kind": "follow", "ref": "did:plc:bob"},
     {"source": "did:plc:gina", "target": "did:plc:alice", "kind": "follow", "ref": "did:plc:alice"},
-    {"source": "did:plc:henry", "target": "did:plc:bob", "kind": "reply", "ref": "at://did:plc:henry/app.bsky.feed.post/4"},
-    {"source": "did:plc:iris", "target": "did:plc:dave", "kind": "repost", "ref": "at://did:plc:iris/app.bsky.feed.post/5"},
+    {"source": "did:plc:henry", "target": "did:plc:bob", "kind": "reply", "ref": "at://did:plc:henry/app.bsky.feed.post/4", "date": "2026-12-24"},
+    {"source": "did:plc:iris", "target": "did:plc:dave", "kind": "repost", "ref": "at://did:plc:iris/app.bsky.feed.post/5", "date": "2026-12-25"},
     {"source": "did:plc:jack", "target": "did:plc:carol", "kind": "follow", "ref": "did:plc:carol"},
-    {"source": "did:plc:kate", "target": "did:plc:frank", "kind": "reply", "ref": "at://did:plc:kate/app.bsky.feed.post/6"},
+    {"source": "did:plc:kate", "target": "did:plc:frank", "kind": "reply", "ref": "at://did:plc:kate/app.bsky.feed.post/6", "date": "2026-12-26"},
 ]
 
 TEXTS = [
@@ -82,12 +82,17 @@ for index in range(24):
     })
 
 
-def sankey_row():
+def sankey_row(from_date=None, to_date=None):
     community_of = {node["did"]: node["community"] for node in NODES}
     candidate_communities = {node["community"] for node in NODES if node["role"] == "candidat"}
     flows = {}
     for edge in EDGES:
         if edge["kind"] not in {"reply", "repost"}:
+            continue
+        edge_date = edge.get("date")
+        if from_date and edge_date and edge_date < from_date:
+            continue
+        if to_date and edge_date and edge_date > to_date:
             continue
         source = community_of[edge["target"]]
         target = community_of[edge["source"]]
@@ -189,7 +194,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        path = unquote(self.path.split("?", 1)[0])
+        parsed = urlparse(self.path)
+        path = unquote(parsed.path)
+        query = parse_qs(parsed.query)
         if path == "/":
             self.send_file(ROOT / "static" / "index.html", "text/html; charset=utf-8")
         elif path == "/static/plotly-2.35.2.min.js":
@@ -199,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/graph":
             self.send_json({"nodes": NODES, "edges": EDGES})
         elif path == "/api/sankey":
-            self.send_json(sankey_row())
+            self.send_json(sankey_row(from_date=query.get("from", [None])[0], to_date=query.get("to", [None])[0]))
         elif path == "/api/indicators":
             self.send_json(indicator_row())
         elif path.startswith("/api/nodes/"):

@@ -10,9 +10,10 @@ import requests
 
 from analysis import build_graph, community_metrics, layout_graph
 from db import (
+    completed_run_stats,
     finish_collection_run,
     init_db,
-    latest_completed_run,
+    latest_collection_run,
     neo4j_driver,
     pg_cursor,
     redis_client,
@@ -164,6 +165,12 @@ def upsert_post(cur, post):
     )
 
 
+def ensure_node(cur, did):
+    if not did:
+        return
+    cur.execute("INSERT INTO nodes (did) VALUES (%s) ON CONFLICT (did) DO NOTHING", (did,))
+
+
 def upsert_edge(cur, source, target, kind, ref_uri):
     if not source or not target or source == target:
         return
@@ -212,16 +219,22 @@ def collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies,
             if when and when < cutoff:
                 oldest = when
                 continue
+            author = post.get("author") or {}
+            author_did = author.get("did")
+            if author_did and author_did != did:
+                upsert_node(cur, author)
             upsert_post(cur, post)
-            author_did = (post.get("author") or {}).get("did")
             reason_type = (item.get("reason") or {}).get("$type", "")
             if reason_type.endswith("reasonRepost"):
                 original_did = did_from_uri(post.get("uri"))
+                ensure_node(cur, original_did)
                 upsert_edge(cur, did, original_did, "repost", post.get("uri"))
                 stats["reposts"] += 1
             elif record.get("reply"):
                 parent_uri = record["reply"].get("parent", {}).get("uri")
-                upsert_edge(cur, author_did, did_from_uri(parent_uri), "reply", post.get("uri"))
+                parent_did = did_from_uri(parent_uri)
+                ensure_node(cur, parent_did)
+                upsert_edge(cur, author_did, parent_did, "reply", post.get("uri"))
                 stats["comments"] += 1
             else:
                 stats["posts"] += 1
@@ -243,16 +256,16 @@ def collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies,
             when = parse_datetime((post.get("record") or {}).get("createdAt"))
             if when and when < cutoff:
                 continue
+            author = post.get("author") or {}
+            author_did = author.get("did")
+            if author_did and author_did != did:
+                upsert_node(cur, author)
             upsert_post(cur, post)
             record = post.get("record") or {}
             parent_uri = record.get("reply", {}).get("parent", {}).get("uri") or uri
-            upsert_edge(
-                cur,
-                (post.get("author") or {}).get("did"),
-                did_from_uri(parent_uri),
-                "reply",
-                post.get("uri"),
-            )
+            parent_did = did_from_uri(parent_uri)
+            ensure_node(cur, parent_did)
+            upsert_edge(cur, author_did, parent_did, "reply", post.get("uri"))
             stats["comments"] += 1
 
 
@@ -388,7 +401,7 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50):
     return stats
 
 
-def params_key(days, max_pages, max_threads, max_replies, seeds):
+def params_key(days, max_pages, max_threads, max_replies, seeds, window_start=None):
     payload = json.dumps(
         {
             "days": days,
@@ -396,27 +409,39 @@ def params_key(days, max_pages, max_threads, max_replies, seeds):
             "max_threads": max_threads,
             "max_replies": max_replies,
             "seeds": seeds,
+            "window_start": window_start,
         },
         sort_keys=True,
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def cache_reusable(latest_run, key):
+    return bool(
+        latest_run
+        and latest_run["status"] == "completed"
+        and latest_run["params_key"] == key
+    )
+
+
 def collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False):
     init_db()
     seeds = json.loads(Path(__file__).with_name("seeds.json").read_text(encoding="utf-8"))
-    key = params_key(days, max_pages, max_threads, max_replies, seeds)
+    window_start = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+    key = params_key(days, max_pages, max_threads, max_replies, seeds, window_start)
     if not force:
-        cached = latest_completed_run(key)
-        if cached is not None:
-            print(f"Collecte identique déjà en base (run {cached['id']}) ; utiliser --force pour recollecter.")
-            print(json.dumps(cached, ensure_ascii=False, indent=2))
-            return cached
+        latest_run = latest_collection_run()
+        if cache_reusable(latest_run, key):
+            cached = completed_run_stats(latest_run["id"])
+            if cached is not None:
+                print(f"Collecte identique déjà en base (run {cached['id']}) ; utiliser --force pour recollecter.")
+                print(json.dumps(cached, ensure_ascii=False, indent=2))
+                return cached
     run_id = start_collection_run(days, key)
     try:
         stats = _collect(days, max_pages, max_threads, max_replies)
-    except Exception as exc:
-        finish_collection_run(run_id, "failed", error=str(exc))
+    except BaseException as exc:
+        finish_collection_run(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
         raise
     finish_collection_run(run_id, "completed", stats)
     return stats

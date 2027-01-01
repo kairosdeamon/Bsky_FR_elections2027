@@ -122,16 +122,24 @@ def start_collection_run(days, params_key=None):
     return run_id
 
 
-def latest_completed_run(params_key):
+def latest_collection_run():
+    with pg_cursor() as cur:
+        cur.execute("SELECT id, status, params_key FROM collection_runs ORDER BY id DESC LIMIT 1")
+        row = cur.fetchone()
+    if row is None:
+        return None
+    return {"id": row[0], "status": row[1], "params_key": row[2]}
+
+
+def completed_run_stats(run_id):
     with pg_cursor() as cur:
         cur.execute(
             """
             SELECT id, seeds, nodes, edges, contents, posts, reposts, comments
             FROM collection_runs
-            WHERE params_key = %s AND status = 'completed'
-            ORDER BY id DESC LIMIT 1
+            WHERE id = %s AND status = 'completed'
             """,
-            (params_key,),
+            (run_id,),
         )
         row = cur.fetchone()
     if row is None:

@@ -67,7 +67,7 @@ Le **lexique** (`sentiment_fr`) compte les occurrences de mots positifs et néga
 | :--- | :--- |
 | `GET /api/health` | état PostgreSQL, Redis, Neo4j |
 | `GET /api/graph` | nœuds (communauté, position 3D, métriques) et arêtes |
-| `GET /api/sankey` | flux **entre communautés** (réplies/reposts) centrés sur les communautés de candidats, valeur cumulée posts+commentaires+reposts avec détail par type, filtre de période `from`/`to` ; pour la vue Timeline en Sankey |
+| `GET /api/sankey` | flux **entre communautés** (réplies/reposts) centrés sur les communautés de candidats, valeur cumulée posts+commentaires+reposts avec détail par type, filtre de période `from`/`to` (alias typés `date`, **422** si date invalide) ; pour la vue Timeline en Sankey |
 | `GET /api/indicators` | indicateurs agrégés (nœuds, seeds, communautés, interactions, sentiment, comptes marqués) |
 | `GET /api/nodes/{did}` | fiche du compte, activité, sentiment agrégé, **posts et commentaires en texte intégral** avec score, label et source |
 

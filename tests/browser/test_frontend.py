@@ -187,13 +187,18 @@ def test_sankey_date_cursor(page):
     assert page.locator("#sankey-to").input_value() == expected_range["max"]
     requests = []
     page.on("request", lambda request: requests.append(request.url))
-    page.evaluate("document.getElementById('sankey-from').value = document.getElementById('sankey-from').max")
+    new_from = "2026-12-25"
+    page.evaluate("value => { document.getElementById('sankey-from').value = value; }", new_from)
     page.locator("#sankey-from").dispatch_event("change")
     page.wait_for_timeout(800)
-    assert any("/api/sankey?from=" in url for url in requests)
+    assert any(f"/api/sankey?from={new_from}" in url for url in requests)
     page.wait_for_function(
         "document.getElementById('sankey-chart').data && document.getElementById('sankey-chart').data[0].type === 'sankey'"
     )
+    expected = sankey_row(from_date=new_from, to_date=expected_range["max"])
+    values = page.evaluate("document.getElementById('sankey-chart').data[0].link.value")
+    assert sorted(values) == sorted(link["value"] for link in expected["links"])
+    assert len(values) < len(sankey_row()["links"])
 
 
 def test_indicators_view(page):
