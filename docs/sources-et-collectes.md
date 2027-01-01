@@ -15,7 +15,7 @@ Toutes les données viennent de **sources publiques Bluesky**. Deux pipelines le
 | Jetstream (`wss://jetstream2.bsky.app/subscribe`) | flux temps réel, filtres `wantedDids` + `wantedCollections=app.bsky.feed.post` | Posts et commentaires **nouveaux** des seeds, au fil de l’eau |
 | `seeds.json` (versionné) | liste curatée à la main | Comptes seeds : candidats, campagnes, partis, avec `entity_type`, `party`, `role` |
 
-Les comptes sans compte Bluesky officiel vérifiable, et ceux portant un label d’imposture ou explicitement marqués non officiels, sont **exclus** de `seeds.json`. La liste documente les choix de curation ; elle peut être adaptée sans modifier le pipeline.
+Les comptes sans compte Bluesky officiel vérifiable, et ceux portant un label d’imposture ou explicitement marqués non officiels, sont **conservés** dans `seeds.json` avec `role = impersonator` ou `non_official` : ils sont marqués d’une forme de nœud distincte dans le graphe et isolables via la vue **Untrusted profils**. La liste documente les choix de curation ; elle peut être adaptée sans modifier le pipeline.
 
 ---
 
@@ -45,7 +45,7 @@ Commande : `python jetstream.py --seconds 60`. Le déroulé :
 2. **Subscription Jetstream** avec `wantedCollections=app.bsky.feed.post` et un paramètre `wantedDids` par seed : le filtrage est fait **côté serveur**, le flux ne transporte que les contenus utiles ;
 3. **Pour chaque message** `kind = commit`, `operation = create` : conversion en post (`at://{repo}/app.bsky.feed.post/{rkey}`, `indexedAt` déduit de `time_us`), upsert, arête `reply` si le record porte un parent, handle résolu depuis la table `nodes` ;
 4. **Reprise sur coupure** : en cas d’erreur WebSocket ou réseau, reconnexion avec le **curseur `time_us`** du dernier message lu, après 2 s d’attente — aucun post lu n’est perdu, aucun n’est compté deux fois (upsert) ;
-5. **Clôture** : à l’échéance `--seconds` ou sur interrupt, le run `collection_runs` est clôturé avec les compteurs `posts` et `comments`.
+5. **Clôture** : à l’échéance `--seconds`, le run `collection_runs` est clôturé `completed` avec les compteurs `posts` et `comments` ; en cas d’interruption (`KeyboardInterrupt`) ou d’erreur, il est marqué `failed` avec le type et le message de l’erreur.
 
 ---
 

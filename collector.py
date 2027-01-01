@@ -440,8 +440,8 @@ def collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False):
     run_id = start_collection_run(days, key)
     try:
         stats = _collect(days, max_pages, max_threads, max_replies)
-    except Exception as exc:
-        finish_collection_run(run_id, "failed", error=str(exc))
+    except BaseException as exc:
+        finish_collection_run(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
         raise
     finish_collection_run(run_id, "completed", stats)
     return stats

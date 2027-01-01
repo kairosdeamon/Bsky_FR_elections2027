@@ -140,8 +140,8 @@ def main():
         run_id = start_collection_run(days=None)
         try:
             asyncio.run(consume(dids, cur, stats, args.seconds, handle_lookup))
-        except Exception as exc:
-            finish_collection_run(run_id, "failed", error=str(exc))
+        except BaseException as exc:
+            finish_collection_run(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
             raise
         finish_collection_run(run_id, "completed", stats)
     print(json.dumps(stats, ensure_ascii=False, indent=2))

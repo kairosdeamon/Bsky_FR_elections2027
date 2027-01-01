@@ -4,7 +4,32 @@ import os
 
 import requests
 
-from analysis import sentiment_fr
+POSITIVE_WORDS = {
+    "espoir", "espoirs", "bonus", "bon", "bonne", "bien", "bravo", "brillant",
+    "content", "contente", "créatif", "créative", "excellent", "excellente", "fiable",
+    "fort", "forte", "heureux", "heureuse", "joie", "optimiste", "positif", "positive",
+    "réussi", "réussie", "succès", "soutien", "vertu", "victoire",
+}
+NEGATIVE_WORDS = {
+    "attack", "attaque", "colère", "colérique", "crise", "dangereux", "dangereuse",
+    "déception", "déçu", "déçue", "danger", "difficile", "difficulté", "erreur", "échec",
+    "faible", "fausse", "fake", "hostile", "hostilité", "inquiétant", "inquiète", "mensonge",
+    "négatif", "négative", "problème", "risque", "triste", "violence", "violent",
+}
+
+
+def sentiment_fr(text):
+    if not text:
+        return 0.0, "neutral"
+    tokens = "".join(ch.lower() if ch.isalnum() else " " for ch in text).split()
+    pos = sum(1 for token in tokens if token in POSITIVE_WORDS)
+    neg = sum(1 for token in tokens if token in NEGATIVE_WORDS)
+    if pos + neg == 0:
+        return 0.0, "neutral"
+    score = (pos - neg) / (pos + neg)
+    label = "positive" if score > 0 else "negative" if score < 0 else "neutral"
+    return round(score, 4), label
+
 
 API_URL = "https://api.mistral.ai/v1/chat/completions"
 DEFAULT_MODEL = "mistral-small-latest"
