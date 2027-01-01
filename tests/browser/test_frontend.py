@@ -134,6 +134,47 @@ def test_click_node_opens_panel(page):
     assert "LinkedIn" in panel_text
 
 
+def test_follows_hidden_by_default_and_toggle(page):
+    """F3 : les follows sont masqués par défaut ; la case « Interactions uniquement » les réaffiche."""
+    follow_points = "document.getElementById('graph').data.find(t => t.name === 'follow').x.length"
+    assert page.evaluate(follow_points) == 0
+    page.uncheck("#filter-interactions")
+    page.wait_for_timeout(600)
+    assert page.evaluate(follow_points) > 0
+
+
+def test_search_filters_accounts_and_reset(page):
+    """F3 : la recherche filtre les comptes affichés ; Réinitialiser restaure la vue."""
+    page.fill("#graph-search", "alice")
+    page.wait_for_timeout(600)
+    assert visible_dids(page) == ["did:plc:alice"]
+    page.click("#graph-reset")
+    page.wait_for_timeout(600)
+    trusted = page.evaluate(
+        "graphData.nodes.filter(n => n.role !== 'impersonator' && n.role !== 'non_official').map(n => n.did)"
+    )
+    assert set(visible_dids(page)) == set(trusted)
+
+
+def test_seed_labels_and_community_legend(page):
+    """F3 : les seeds sont étiquetés et les communautés nommées par leur seed principal."""
+    labels = page.evaluate("document.getElementById('graph').data.find(t => t.name === 'comptes').text")
+    assert "alice.bsky.social" in labels
+    legend = page.locator("#community-legend").inner_text()
+    assert "alice.bsky.social" in legend
+    assert "bob.bsky.social" in legend
+
+
+def test_click_shows_neighborhood(page):
+    """F3 : cliquer un nœud restreint le graphe à son voisinage d'interactions."""
+    page.evaluate(
+        "document.getElementById('graph').emit('plotly_click', {points: [{customdata: 'did:plc:alice'}]})"
+    )
+    page.wait_for_timeout(800)
+    assert set(visible_dids(page)) == {"did:plc:alice", "did:plc:carol", "did:plc:dave"}
+    assert "alice" in page.locator("#graph-selection").inner_text()
+
+
 def visible_dids(page):
     return page.evaluate(
         "document.getElementById('graph').data.filter(t => t.customdata).flatMap(t => t.customdata)"

@@ -245,6 +245,18 @@ def test_check_quality_detects_future_date_and_missing_score(monkeypatch):
     assert by_control["contents_without_score"]["ok"] is False
 
 
+def test_graph_communities_named_by_main_seed(monkeypatch):
+    _collect(monkeypatch, force=True)
+    client = TestClient(app)
+    response = client.get("/api/graph")
+    assert response.status_code == 200
+    payload = response.json()
+    communities = payload.get("communities") or []
+    assert communities
+    labels = {entry["label"] for entry in communities}
+    assert any(label.endswith((".bsky.social", ".fr")) for label in labels)
+
+
 def test_sankey_date_filter_has_effect(monkeypatch):
     """F1 : le curseur from/to doit filtrer réellement les flux (vrai serveur)."""
     _collect(monkeypatch, force=True)

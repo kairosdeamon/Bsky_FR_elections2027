@@ -207,7 +207,17 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/health":
             self.send_json({"postgresql": "ok", "redis": "ok", "neo4j": "ok"})
         elif path == "/api/graph":
-            self.send_json({"nodes": NODES, "edges": EDGES})
+            communities = []
+            for community in sorted({node["community"] for node in NODES if node["community"] is not None}):
+                seeds = sorted(
+                    node["handle"] for node in NODES
+                    if node["community"] == community and node["is_seed"]
+                )
+                communities.append({
+                    "id": community,
+                    "label": seeds[0] if seeds else f"Communauté {community}",
+                })
+            self.send_json({"nodes": NODES, "edges": EDGES, "communities": communities})
         elif path == "/api/sankey":
             self.send_json(sankey_row(from_date=query.get("from", [None])[0], to_date=query.get("to", [None])[0]))
         elif path == "/api/indicators":

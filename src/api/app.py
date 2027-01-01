@@ -99,7 +99,22 @@ def graph():
             {"source": row[0], "target": row[1], "kind": row[2], "ref": row[3]}
             for row in cur.fetchall()
         ]
-    return {"nodes": nodes, "edges": edges}
+        cur.execute(
+            """
+            SELECT community, handle FROM nodes
+            WHERE community IS NOT NULL AND is_seed AND handle IS NOT NULL
+            ORDER BY community, COALESCE((metrics->>'weighted_degree')::float, 0) DESC, handle
+            """
+        )
+        main_seeds = {}
+        for community, handle in cur.fetchall():
+            main_seeds.setdefault(community, handle)
+        cur.execute("SELECT DISTINCT community FROM nodes WHERE community IS NOT NULL ORDER BY community")
+        communities = [
+            {"id": row[0], "label": main_seeds.get(row[0]) or f"Communauté {row[0]}"}
+            for row in cur.fetchall()
+        ]
+    return {"nodes": nodes, "edges": edges, "communities": communities}
 
 
 @app.get("/api/indicators")

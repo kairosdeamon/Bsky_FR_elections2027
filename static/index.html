@@ -16,7 +16,12 @@
     .view-btn.active { background: #7db7ff; color: #0f1115; }
     main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr); height: calc(100vh - 49px); }
     #views { min-height: 500px; }
-    #graph, #timeline { height: 100%; min-height: 500px; }
+    #timeline { height: 100%; min-height: 500px; }
+    #graph { height: calc(100% - 76px); min-height: 440px; }
+    #graph-controls { padding: 8px 0; display: flex; gap: 12px; align-items: center; font-size: 13px; flex-wrap: wrap; }
+    #graph-search { background: #14171d; color: #e7e9ee; border: 1px solid #3a4150; border-radius: 6px; padding: 4px 8px; font-size: 13px; min-width: 220px; }
+    #community-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #9aa3b2; padding: 2px 0 6px; }
+    #community-legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
     #timeline { position: relative; }
     #sankey-controls { padding: 8px 0; display: flex; gap: 16px; font-size: 13px; }
     #sankey-chart { height: calc(100% - 40px); min-height: 450px; }
@@ -56,6 +61,13 @@
   </header>
   <main>
     <div id="views">
+      <div id="graph-controls">
+        <label><input type="checkbox" id="filter-interactions" checked> Interactions uniquement (follows masqués)</label>
+        <input type="search" id="graph-search" placeholder="Rechercher un compte…">
+        <button id="graph-reset" class="view-btn">Réinitialiser la vue</button>
+        <span id="graph-selection" class="muted"></span>
+      </div>
+      <div id="community-legend"></div>
       <div id="graph"></div>
       <div id="timeline" style="display: none">
         <div id="sankey-controls">
@@ -75,10 +87,20 @@
     const panel = document.getElementById('panel');
     const health = document.getElementById('health');
     let graphData = null;
+    let currentView = 'full';
+    let interactionsOnly = true;
+    let searchQuery = '';
+    let selectedDid = null;
 
     function communityColor(community) {
       const value = Number.isInteger(community) ? community : 0;
-      return `hsl(${(value * 67) % 360} 70% 62%)`;
+      const total = Math.max(1, (graphData && graphData.communities ? graphData.communities.length : 12) || 12);
+      return `hsl(${Math.round((value * 360) / total) % 360} 70% 62%)`;
+    }
+
+    function communityLabel(community) {
+      const entry = ((graphData && graphData.communities) || []).find(item => item.id === community);
+      return entry ? entry.label : `Communauté ${community}`;
     }
 
     function isFlagged(node) {
@@ -133,7 +155,7 @@
           const node = data.node;
           panel.appendChild(el('h2', node.display_name || node.handle || node.did));
           panel.appendChild(el('div', `@${node.handle || ''}`, 'muted'));
-          panel.appendChild(el('div', `Communauté ${node.community ?? '—'} · ${node.entity_type || 'inconnu'} · ${node.party || 'parti non déterminé'}`));
+          panel.appendChild(el('div', `${node.community != null ? communityLabel(node.community) : 'Communauté —'} · ${node.entity_type || 'inconnu'} · ${node.party || 'parti non déterminé'}`));
           if (node.role === 'impersonator') panel.appendChild(el('div', '⚠ Imposteur — label Bluesky impersonation', 'badge badge-alert'));
           if (node.role === 'non_official') panel.appendChild(el('div', '⚠ Compte non officiel / non identifiable', 'badge badge-alert'));
           if (node.linkedin) {
@@ -201,11 +223,14 @@
       };
       Object.assign(marker, overrides || {});
       return {
-        type: 'scatter3d', mode: 'markers',
+        type: 'scatter3d', mode: 'markers+text',
         x: list.map(node => node.x), y: list.map(node => node.y), z: list.map(node => node.z),
         customdata: list.map(node => node.did),
-        text: list.map(node => node.display_name || node.handle || node.did),
-        hovertemplate: '%{text}<extra></extra>',
+        text: list.map(node => node.is_seed ? (node.handle || '') : ''),
+        hovertext: list.map(node => node.display_name || node.handle || node.did),
+        hovertemplate: '%{hovertext}<extra></extra>',
+        textfont: { size: 10, color: '#e7e9ee' },
+        textposition: 'top center',
         marker,
         name,
       };
@@ -213,10 +238,11 @@
 
     function buildTraces(nodes, edges) {
       const byDid = new Map(nodes.map(node => [node.did, node]));
+      const visibleEdges = interactionsOnly ? edges.filter(edge => edge.kind !== 'follow') : edges;
       const traces = [];
       ['follow', 'repost', 'reply'].forEach(kind => {
         const x = [], y = [], z = [];
-        edges.filter(edge => edge.kind === kind).forEach(edge => {
+        visibleEdges.filter(edge => edge.kind === kind).forEach(edge => {
           const source = byDid.get(edge.source);
           const target = byDid.get(edge.target);
           if (!source || !target) return;
@@ -240,17 +266,70 @@
       return traces;
     }
 
-    function renderGraph(view) {
-      const nodes = view === 'untrusted'
+    function neighborhood(did) {
+      const related = new Set([did]);
+      graphData.edges.forEach(edge => {
+        if (interactionsOnly && edge.kind === 'follow') return;
+        if (edge.source === did) related.add(edge.target);
+        if (edge.target === did) related.add(edge.source);
+      });
+      return graphData.nodes.filter(node => related.has(node.did));
+    }
+
+    function currentGraphNodes(view) {
+      if (selectedDid) return neighborhood(selectedDid);
+      let nodes = view === 'untrusted'
         ? graphData.nodes
         : graphData.nodes.filter(node => !isFlagged(node));
+      if (searchQuery) {
+        const query = searchQuery.toLowerCase();
+        nodes = nodes.filter(node =>
+          (node.handle || '').toLowerCase().includes(query)
+          || (node.display_name || '').toLowerCase().includes(query)
+        );
+      }
+      return nodes;
+    }
+
+    function renderCommunityLegend(nodes) {
+      const container = document.getElementById('community-legend');
+      container.replaceChildren();
+      const ids = [...new Set(nodes.map(node => node.community).filter(id => id !== null && id !== undefined))];
+      ids.forEach(id => {
+        const item = el('span');
+        const dot = el('span', undefined, 'dot');
+        dot.style.background = communityColor(id);
+        item.appendChild(dot);
+        item.appendChild(document.createTextNode(communityLabel(id)));
+        container.appendChild(item);
+      });
+    }
+
+    function renderGraph(view) {
+      currentView = view;
+      const nodes = currentGraphNodes(view);
       Plotly.react('graph', buildTraces(nodes, graphData.edges), layout, { responsive: true, displaylogo: false });
+      renderCommunityLegend(nodes);
+      const selection = document.getElementById('graph-selection');
+      if (selectedDid) {
+        const node = graphData.nodes.find(item => item.did === selectedDid);
+        selection.textContent = `Voisinage de @${node ? node.handle : selectedDid} (${nodes.length} nœuds)`;
+      } else if (searchQuery) {
+        selection.textContent = `${nodes.length} résultat(s) pour « ${searchQuery} »`;
+      } else {
+        selection.textContent = '';
+      }
+    }
+
+    function refreshGraph() {
+      if (currentView === 'full' || currentView === 'untrusted') renderGraph(currentView);
     }
 
     let sankeyData = { range: null, candidates: [], labels: [], links: [] };
     let indicatorsData = {};
 
     function setView(view) {
+      currentView = view;
       const isGraph = view === 'full' || view === 'untrusted';
       document.getElementById('graph').style.display = isGraph ? '' : 'none';
       document.getElementById('timeline').style.display = view === 'timeline' ? '' : 'none';
@@ -356,12 +435,34 @@
       const healthData = await healthResponse.json();
       health.textContent = Object.entries(healthData).map(([key, value]) => `${key}: ${value}`).join(' · ');
       graphData = await graphResponse.json();
-      const trustedNodes = graphData.nodes.filter(node => !isFlagged(node));
-      Plotly.newPlot('graph', buildTraces(trustedNodes, graphData.edges), layout, { responsive: true, displaylogo: false });
+      const initialNodes = currentGraphNodes('full');
+      Plotly.newPlot('graph', buildTraces(initialNodes, graphData.edges), layout, { responsive: true, displaylogo: false });
+      renderCommunityLegend(initialNodes);
       document.getElementById('graph').on('plotly_click', event => {
         const point = event.points && event.points[0];
-        if (point && point.customdata) showNode(point.customdata);
+        if (point && point.customdata) {
+          selectedDid = point.customdata;
+          searchQuery = '';
+          document.getElementById('graph-search').value = '';
+          showNode(selectedDid);
+          renderGraph(currentView);
+        }
       });
+      document.getElementById('filter-interactions').onchange = event => {
+        interactionsOnly = event.target.checked;
+        refreshGraph();
+      };
+      document.getElementById('graph-search').oninput = event => {
+        searchQuery = event.target.value.trim();
+        selectedDid = null;
+        refreshGraph();
+      };
+      document.getElementById('graph-reset').onclick = () => {
+        selectedDid = null;
+        searchQuery = '';
+        document.getElementById('graph-search').value = '';
+        refreshGraph();
+      };
       document.getElementById('view-full').onclick = () => setView('full');
       document.getElementById('view-untrusted').onclick = () => setView('untrusted');
       document.getElementById('view-timeline').onclick = () => setView('timeline');
