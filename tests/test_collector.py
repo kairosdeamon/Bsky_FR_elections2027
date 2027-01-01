@@ -42,9 +42,25 @@ def test_params_key_includes_analysis_version():
     assert params_key(14, 10, 20, 50, seeds, None, "v1") != params_key(14, 10, 20, 50, seeds, None, "v2")
 
 
+def test_params_key_includes_sentiment_config():
+    seeds = [{"handle": "a.bsky.social"}]
+    base = params_key(14, 10, 20, 50, seeds, None, "v1", "lexicon", "mistral-small-latest")
+    assert base != params_key(14, 10, 20, 50, seeds, None, "v1", "llm", "mistral-small-latest")
+    assert base != params_key(14, 10, 20, 50, seeds, None, "v1", "lexicon", "autre-modele")
+
+
+def test_cache_reusable_respects_validity_duration():
+    key = "k"
+    recent = {"id": 1, "status": "completed", "params_key": key, "started_at": datetime.now(timezone.utc)}
+    old = {"id": 1, "status": "completed", "params_key": key, "started_at": datetime.now(timezone.utc) - timedelta(hours=48)}
+    assert cache_reusable(recent, key)
+    assert not cache_reusable(old, key)
+
+
 def test_run_status():
     assert run_status([]) == "completed"
     assert run_status(["seed.a"]) == "partial"
+    assert run_status([], 1) == "partial"
 
 
 def test_min_required_seeds():

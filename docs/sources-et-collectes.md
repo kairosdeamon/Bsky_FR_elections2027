@@ -30,9 +30,9 @@ Commande : `python -m src.collect.collector --days 14`. Le déroulé d’un pass
    - lecture des **100 premiers follows** et création des liens `follow` ;
    - parcours paginé de l’`author feed` (curseur), jusqu’à `--max-pages` pages ou jusqu’à la borne `--days` ; upsert des posts, arêtes `repost` et `reply`, compteurs `posts` / `reposts` / `comments` (les caractères NUL sont assainis) ;
    - pour `--max-threads` posts originaux, lecture du thread (profondeur 1) et upsert de `--max-replies` réponses maximum, avec upsert des auteurs ;
-4. **Qualification du sentiment** de tous les posts sans score (`process_sentiment_queue`, voir [Analyse & enrichissement](analyse-et-enrichissement.md)) ;
+4. **Qualification du sentiment** de tous les posts sans score (`process_sentiment_queue`, parcours direct des lignes sans file Redis, voir [Analyse & enrichissement](analyse-et-enrichissement.md)) ;
 5. **Analyse du graphe** : communautés, métriques, positions 3D, écriture PostgreSQL (staging) et refresh Neo4j ;
-6. **Bascule courte** : `TRUNCATE` des tables publiques + `INSERT … SELECT` depuis le staging + `DROP SCHEMA`, dans une transaction brève ;
+6. **Bascule courte** : suppression des lignes de lot obsolètes et fusion du staging dans les tables publiques **sans écraser les lignes réécrites par Jetstream depuis le début du lot** (`updated_at`), puis `DROP SCHEMA`, dans une transaction brève ;
 7. **Clôture du run** : si le nombre de seeds réussis est inférieur au seuil `--min-seed-ratio` (défaut `0,9`), la publication est **annulée** : le staging est annulé, le corpus existant est préservé et le run est marqué `failed`. Sinon, `collection_runs` passe à `completed`, ou à **`partial`** si des seeds ont échoué (avec `failed_seeds`), ou à `failed` avec l’erreur. Seuls les runs `completed` sont réutilisables par le cache.
 
 ---
@@ -45,7 +45,7 @@ Commande : `python -m src.collect.jetstream --seconds 60`. Le déroulé :
 2. **Subscription Jetstream** avec `wantedCollections=app.bsky.feed.post` et un paramètre `wantedDids` par seed : le filtrage est fait **côté serveur**, le flux ne transporte que les contenus utiles ;
 3. **Pour chaque message** `kind = commit` : conversion en post (`at://{repo}/app.bsky.feed.post/{rkey}`, `indexedAt` déduit de `time_us`), upsert pour `create`/`update`, **suppression** du post et de ses arêtes pour `delete`, arête `reply` si le record porte un parent, handle résolu depuis la table `nodes` ; les caractères NUL sont assainis ;
 4. **Reprise sur coupure** : en cas d’erreur WebSocket ou réseau, reconnexion avec le **curseur `time_us`** du dernier message lu, **persisté dans la table `jetstream_state`** et relu au démarrage — aucun post lu n’est perdu, aucun n’est compté deux fois (upsert) ;
-5. **Commits par lots** : les écritures sont commitées par paquets (tous les 100 posts, à chaque reconnexion et en fin de flux) pour rendre les données visibles et limiter la perte en cas de crash ;
+5. **Commits par lots** : les écritures sont commitées par paquets (tous les 100 posts **ou toutes les 5 secondes**, à chaque reconnexion et en fin de flux) pour rendre les données visibles et limiter la perte en cas de crash ;
 6. **Clôture** : à l’échéance `--seconds`, qualification du sentiment et analyse du graphe (PostgreSQL + Neo4j) puis clôture du run `completed`, ou `partial` si des seeds ont échoué ; en cas d’interruption (`KeyboardInterrupt`) ou d’erreur, le run est marqué `failed` avec le type et le message de l’erreur.
 
 ---
@@ -59,6 +59,8 @@ Commande : `python -m src.collect.jetstream --seconds 60`. Le déroulé :
 | Cache Redis des sentiments LLM | clé `sentiment:llm:<sha256(text)>`, TTL 24 h |
 | Bornes de collecte (lots) | `--days` (14), `--max-pages` (10), `--max-threads` (20), `--max-replies` (50) |
 | Borne de collecte (temps réel) | `--seconds` (60) |
+
+La clé de réutilisation de collecte (`params_key`) inclut les paramètres, la date de fenêtre, l’empreinte du code (`collector.py`, `metrics.py`, `sentiment.py`), le mode et le modèle de sentiment, et n’est réutilisable que pendant **24 h**. Les handles listés dans `EXCLUDED_HANDLES` sont exclus des collectes par lots et de Jetstream.
 
 ---
 

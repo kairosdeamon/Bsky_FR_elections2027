@@ -49,16 +49,20 @@ CREATE TABLE IF NOT EXISTS posts (
     sentiment_score DOUBLE PRECISION,
     sentiment_label TEXT,
     sentiment_source TEXT,
-    raw JSONB DEFAULT '{}'::jsonb
+    raw JSONB DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ DEFAULT now()
 );
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS sentiment_source TEXT;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT now();
 CREATE TABLE IF NOT EXISTS edges (
     source_did TEXT,
     target_did TEXT,
     kind TEXT,
     ref_uri TEXT,
+    updated_at TIMESTAMPTZ DEFAULT now(),
     PRIMARY KEY (source_did, target_did, kind, ref_uri)
 );
+ALTER TABLE edges ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT now();
 CREATE INDEX IF NOT EXISTS posts_did_idx ON posts(did);
 CREATE INDEX IF NOT EXISTS posts_parent_idx ON posts(parent_uri);
 CREATE INDEX IF NOT EXISTS edges_target_idx ON edges(target_did);
@@ -162,11 +166,11 @@ def start_collection_run(days, params_key=None):
 
 def latest_collection_run():
     with pg_cursor() as cur:
-        cur.execute("SELECT id, status, params_key FROM collection_runs ORDER BY id DESC LIMIT 1")
+        cur.execute("SELECT id, status, params_key, started_at FROM collection_runs ORDER BY id DESC LIMIT 1")
         row = cur.fetchone()
     if row is None:
         return None
-    return {"id": row[0], "status": row[1], "params_key": row[2]}
+    return {"id": row[0], "status": row[1], "params_key": row[2], "started_at": row[3]}
 
 
 def completed_run_stats(run_id):

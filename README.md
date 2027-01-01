@@ -53,6 +53,8 @@ python -m pytest -q
 
 Les tests unitaires couvrent le sentiment et les métriques de communauté. Les tests de smoke couvrent la santé des services et l’API avec les conteneurs démarrés.
 
+Les tests d’intégration (`tests/test_integration.py`) utilisent une **base de test dédiée** (`politoscope_test`) et ne s’exécutent que si `INTEGRATION=1` est défini ; sans cette variable, ils sont ignorés et n’écrivent rien dans la base configurée.
+
 Tests navigateur (frontend contre API mockée à fixtures, Chromium via Playwright) :
 
 ```bash

@@ -57,7 +57,7 @@ jobs:
         run: python -m src.storage.db
 
       - name: Run tests
-        run: python -m pytest -q
+        run: INTEGRATION=1 python -m pytest -q
 
       - name: Install browser test dependencies
         run: |

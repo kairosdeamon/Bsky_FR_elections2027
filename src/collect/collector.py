@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -28,7 +29,6 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 SEEDS_PATH = ROOT_DIR / "seeds.json"
 
 API_BASE = "https://public.api.bsky.app/xrpc/"
-QUEUE_KEY = "politoscope:queue:sentiment"
 
 
 def parse_datetime(value):
@@ -67,14 +67,18 @@ def sanitize(value):
 
 def analysis_fingerprint():
     digest = hashlib.sha256()
-    base = Path(__file__).resolve().parents[1] / "analysis"
-    for name in ("metrics.py", "sentiment.py"):
-        digest.update((base / name).read_bytes())
+    here = Path(__file__).resolve()
+    for path in (here, here.parent.parent / "analysis" / "metrics.py", here.parent.parent / "analysis" / "sentiment.py"):
+        digest.update(path.read_bytes())
     return digest.hexdigest()
 
 
-def run_status(failed_seeds):
-    return "partial" if failed_seeds else "completed"
+def run_status(failed_seeds, threads_failed=0):
+    return "partial" if failed_seeds or threads_failed else "completed"
+
+
+def excluded_handles():
+    return {handle.strip() for handle in os.getenv("EXCLUDED_HANDLES", "").split(",") if handle.strip()}
 
 
 MIN_SEED_SUCCESS_RATIO = 0.9
@@ -191,7 +195,11 @@ def upsert_post(cur, post):
             parent_uri = EXCLUDED.parent_uri,
             root_uri = EXCLUDED.root_uri,
             link_url = EXCLUDED.link_url,
-            raw = EXCLUDED.raw
+            raw = EXCLUDED.raw,
+            sentiment_score = CASE WHEN posts.text IS DISTINCT FROM EXCLUDED.text THEN NULL ELSE posts.sentiment_score END,
+            sentiment_label = CASE WHEN posts.text IS DISTINCT FROM EXCLUDED.text THEN NULL ELSE posts.sentiment_label END,
+            sentiment_source = CASE WHEN posts.text IS DISTINCT FROM EXCLUDED.text THEN NULL ELSE posts.sentiment_source END,
+            updated_at = now()
         """,
         (
             post["uri"],
@@ -211,7 +219,10 @@ def upsert_post(cur, post):
 def ensure_node(cur, did):
     if not did:
         return
-    cur.execute("INSERT INTO nodes (did) VALUES (%s) ON CONFLICT (did) DO NOTHING", (did,))
+    cur.execute(
+        "INSERT INTO nodes (did) VALUES (%s) ON CONFLICT (did) DO UPDATE SET updated_at = now()",
+        (did,),
+    )
 
 
 def upsert_edge(cur, source, target, kind, ref_uri):
@@ -221,7 +232,7 @@ def upsert_edge(cur, source, target, kind, ref_uri):
         """
         INSERT INTO edges (source_did, target_did, kind, ref_uri)
         VALUES (%s, %s, %s, %s)
-        ON CONFLICT DO NOTHING
+        ON CONFLICT (source_did, target_did, kind, ref_uri) DO UPDATE SET updated_at = now()
         """,
         (source, target, kind, ref_uri),
     )
@@ -290,6 +301,7 @@ def collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies,
         try:
             thread = client.thread(uri, depth=1)
         except requests.RequestException:
+            stats["threads_failed"] = stats.get("threads_failed", 0) + 1
             continue
         replies = thread.get("thread", {}).get("replies", [])[:max_replies]
         for reply in replies:
@@ -315,19 +327,8 @@ def collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies,
 def process_sentiment_queue(cur, cache):
     qualifier = SentimentQualifier(cache=cache)
     cur.execute("SELECT uri, text FROM posts WHERE sentiment_score IS NULL")
-    rows = cur.fetchall()
-    for uri, _ in rows:
-        cache.rpush(QUEUE_KEY, uri)
-    while True:
-        item = cache.blpop(QUEUE_KEY, timeout=1)
-        if not item:
-            break
-        uri = item[1]
-        cur.execute("SELECT text FROM posts WHERE uri = %s", (uri,))
-        row = cur.fetchone()
-        if not row:
-            continue
-        score, label, source = qualifier.qualify(row[0])
+    for uri, text in cur.fetchall():
+        score, label, source = qualifier.qualify(text)
         cur.execute(
             "UPDATE posts SET sentiment_score = %s, sentiment_label = %s, sentiment_source = %s WHERE uri = %s",
             (score, label, source, uri),
@@ -360,7 +361,7 @@ def write_neo4j(driver, nodes, edges):
             ).consume()
 
 
-def analyse_and_store(cur, driver, nodes, edges):
+def analyse_and_store(cur, nodes, edges):
     graph = build_graph(nodes, edges)
     if graph.number_of_edges() == 0:
         communities = [{node} for node in graph.nodes]
@@ -385,6 +386,11 @@ def analyse_and_store(cur, driver, nodes, edges):
                 did,
             ),
         )
+    return node_community, metrics
+
+
+def publish_neo4j(driver, nodes, edges, node_community, metrics):
+    write_neo4j(driver, nodes, edges)
     with driver.session() as session:
         for node in nodes:
             did = node["did"]
@@ -396,15 +402,37 @@ def analyse_and_store(cur, driver, nodes, edges):
             ).consume()
 
 
-def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False, run_id=None, min_seed_ratio=MIN_SEED_SUCCESS_RATIO):
-    seeds = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+NODE_COLUMNS = ["did", "handle", "display_name", "description", "entity_type", "party", "role", "linkedin", "is_seed", "community", "x", "y", "z", "metrics", "raw", "updated_at"]
+POST_COLUMNS = ["uri", "did", "handle", "created_at", "kind", "text", "parent_uri", "root_uri", "link_url", "sentiment_score", "sentiment_label", "sentiment_source", "raw", "updated_at"]
+EDGE_COLUMNS = ["source_did", "target_did", "kind", "ref_uri", "updated_at"]
+
+
+def _delete_stale_sql(schema, table, pk_columns):
+    pk = ", ".join(pk_columns)
+    return f"DELETE FROM public.{table} WHERE updated_at < %s AND ({pk}) NOT IN (SELECT {pk} FROM {schema}.{table})"
+
+
+def _merge_sql(schema, table, pk_columns, columns):
+    pk = ", ".join(pk_columns)
+    updates = ", ".join(f"{column} = EXCLUDED.{column}" for column in columns if column not in pk_columns)
+    cols = ", ".join(columns)
+    return (
+        f"INSERT INTO public.{table} ({cols}) SELECT {cols} FROM {schema}.{table} "
+        f"ON CONFLICT ({pk}) DO UPDATE SET {updates} WHERE public.{table}.updated_at < %s"
+    )
+
+
+def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False, run_id=None, min_seed_ratio=MIN_SEED_SUCCESS_RATIO, seeds=None):
+    if seeds is None:
+        seeds = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
+    batch_started_at = datetime.now(timezone.utc)
+    cutoff = batch_started_at - timedelta(days=days)
     cache = redis_client()
     client = BlueskyClient(cache, use_cache=not force)
-    stats = {"posts": 0, "reposts": 0, "comments": 0, "seeds": 0}
+    stats = {"posts": 0, "reposts": 0, "comments": 0, "seeds": 0, "threads_failed": 0}
     failed_seeds = []
     schema = f"staging_{run_id or 'tmp'}"
-    with pg_connect() as conn, neo4j_driver() as driver:
+    with pg_connect() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT pg_try_advisory_lock(%s)", (COLLECT_LOCK_KEY,))
             if not cur.fetchone()[0]:
@@ -414,9 +442,12 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
                 cur.execute(f"CREATE TABLE {schema}.{table} (LIKE public.{table} INCLUDING ALL)")
             cur.execute(f"SET search_path TO {schema}, public")
             for seed in seeds:
+                seed_stats = {"posts": 0, "reposts": 0, "comments": 0, "threads_failed": 0}
                 try:
                     with conn.transaction():
-                        collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies, stats)
+                        collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies, seed_stats)
+                    for key in ("posts", "reposts", "comments", "threads_failed"):
+                        stats[key] += seed_stats[key]
                     stats["seeds"] += 1
                     print(f"seed ok: {seed['handle']}")
                 except Exception as exc:
@@ -449,8 +480,7 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
                 {"source_did": row[0], "target_did": row[1], "kind": row[2], "ref_uri": row[3]}
                 for row in cur.fetchall()
             ]
-            write_neo4j(driver, nodes, edges)
-            analyse_and_store(cur, driver, nodes, edges)
+            node_community, metrics = analyse_and_store(cur, nodes, edges)
             cur.execute("SELECT count(*) FROM nodes")
             stats["nodes"] = cur.fetchone()[0]
             cur.execute("SELECT count(*) FROM edges")
@@ -458,17 +488,26 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
             cur.execute("SELECT count(*) FROM posts")
             stats["contents"] = cur.fetchone()[0]
             conn.commit()
-            cur.execute("TRUNCATE public.edges, public.posts, public.nodes")
-            for table in ("nodes", "posts", "edges"):
-                cur.execute(f"INSERT INTO public.{table} SELECT * FROM {schema}.{table}")
+            for table, pk_columns, columns in (
+                ("edges", ["source_did", "target_did", "kind", "ref_uri"], EDGE_COLUMNS),
+                ("posts", ["uri"], POST_COLUMNS),
+                ("nodes", ["did"], NODE_COLUMNS),
+            ):
+                cur.execute(_delete_stale_sql(schema, table, pk_columns), (batch_started_at,))
+                cur.execute(_merge_sql(schema, table, pk_columns, columns), (batch_started_at,))
             cur.execute(f"DROP SCHEMA {schema} CASCADE")
             conn.commit()
+    try:
+        with neo4j_driver() as driver:
+            publish_neo4j(driver, nodes, edges, node_community, metrics)
+    except Exception as exc:
+        print(f"publication Neo4j en échec (ignorée) : {exc}")
     stats["failed_seeds"] = failed_seeds
     print(json.dumps(stats, ensure_ascii=False, indent=2))
-    return stats, run_status(failed_seeds)
+    return stats, run_status(failed_seeds, stats["threads_failed"])
 
 
-def params_key(days, max_pages, max_threads, max_replies, seeds, window_start=None, analysis_version=None):
+def params_key(days, max_pages, max_threads, max_replies, seeds, window_start=None, analysis_version=None, sentiment_mode=None, sentiment_model=None):
     payload = json.dumps(
         {
             "days": days,
@@ -478,25 +517,31 @@ def params_key(days, max_pages, max_threads, max_replies, seeds, window_start=No
             "seeds": seeds,
             "window_start": window_start,
             "analysis_version": analysis_version,
+            "sentiment_mode": sentiment_mode,
+            "sentiment_model": sentiment_model,
         },
         sort_keys=True,
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def cache_reusable(latest_run, key):
-    return bool(
-        latest_run
-        and latest_run["status"] == "completed"
-        and latest_run["params_key"] == key
-    )
+def cache_reusable(latest_run, key, max_age_hours=24):
+    if not (latest_run and latest_run["status"] == "completed" and latest_run["params_key"] == key):
+        return False
+    started_at = latest_run.get("started_at")
+    if started_at is None:
+        return True
+    return datetime.now(timezone.utc) - started_at <= timedelta(hours=max_age_hours)
 
 
 def collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False, min_seed_ratio=MIN_SEED_SUCCESS_RATIO):
     init_db()
     seeds = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
+    seeds = [seed for seed in seeds if seed["handle"] not in excluded_handles()]
     window_start = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
-    key = params_key(days, max_pages, max_threads, max_replies, seeds, window_start, analysis_fingerprint())
+    sentiment_mode = "llm" if os.getenv("MISTRAL_API_KEY") else "lexicon"
+    sentiment_model = os.getenv("MISTRAL_MODEL", "mistral-small-latest")
+    key = params_key(days, max_pages, max_threads, max_replies, seeds, window_start, analysis_fingerprint(), sentiment_mode, sentiment_model)
     if not force:
         latest_run = latest_collection_run()
         if cache_reusable(latest_run, key):
@@ -507,7 +552,7 @@ def collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False, 
                 return cached
     run_id = start_collection_run(days, key)
     try:
-        stats, status = _collect(days, max_pages, max_threads, max_replies, force=force, run_id=run_id, min_seed_ratio=min_seed_ratio)
+        stats, status = _collect(days, max_pages, max_threads, max_replies, force=force, run_id=run_id, min_seed_ratio=min_seed_ratio, seeds=seeds)
     except BaseException as exc:
         finish_collection_run(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
         raise

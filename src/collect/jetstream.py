@@ -14,13 +14,14 @@ from .collector import (
     analyse_and_store,
     did_from_uri,
     ensure_node,
+    excluded_handles,
     process_sentiment_queue,
+    publish_neo4j,
     run_status,
     sanitize,
     upsert_edge,
     upsert_node,
     upsert_post,
-    write_neo4j,
 )
 from ..storage.db import (
     COLLECT_LOCK_KEY,
@@ -114,6 +115,7 @@ async def consume(wanted_dids, conn, stats, max_seconds, handle_lookup=None, cur
     deadline = time.monotonic() + max_seconds
     cur = conn.cursor()
     pending = 0
+    last_commit = time.monotonic()
     while time.monotonic() < deadline:
         url = subscribe_url(wanted_dids, cursor)
         try:
@@ -133,16 +135,50 @@ async def consume(wanted_dids, conn, stats, max_seconds, handle_lookup=None, cur
                     set_jetstream_cursor(cur, cursor)
                     if store_message(cur, message, stats, handle_lookup):
                         pending += 1
-                        if pending >= 100:
+                        if pending >= 100 or time.monotonic() - last_commit >= 5:
                             conn.commit()
                             pending = 0
+                            last_commit = time.monotonic()
         except (websockets.WebSocketException, OSError) as exc:
             conn.commit()
             pending = 0
+            last_commit = time.monotonic()
             print(f"jetstream disconnected: {exc}; reconnecting")
             await asyncio.sleep(2)
     conn.commit()
     return cursor
+
+
+def finalize(cur, cache, stats):
+    process_sentiment_queue(cur, cache)
+    cur.execute(
+        "SELECT did, handle, display_name, entity_type, party, role, is_seed FROM nodes"
+    )
+    nodes = [
+        {
+            "did": row[0],
+            "handle": row[1],
+            "display_name": row[2],
+            "entity_type": row[3],
+            "party": row[4],
+            "role": row[5],
+            "is_seed": row[6],
+        }
+        for row in cur.fetchall()
+    ]
+    cur.execute("SELECT source_did, target_did, kind, ref_uri FROM edges")
+    edges = [
+        {"source_did": row[0], "target_did": row[1], "kind": row[2], "ref_uri": row[3]}
+        for row in cur.fetchall()
+    ]
+    node_community, metrics = analyse_and_store(cur, nodes, edges)
+    cur.execute("SELECT count(*) FROM nodes")
+    stats["nodes"] = cur.fetchone()[0]
+    cur.execute("SELECT count(*) FROM edges")
+    stats["edges"] = cur.fetchone()[0]
+    cur.execute("SELECT count(*) FROM posts")
+    stats["contents"] = cur.fetchone()[0]
+    return nodes, edges, node_community, metrics
 
 
 def main():
@@ -152,6 +188,7 @@ def main():
 
     init_db()
     seeds = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
+    seeds = [seed for seed in seeds if seed["handle"] not in excluded_handles()]
     cache = redis_client()
     client = BlueskyClient(cache)
     stats = {"posts": 0, "comments": 0}
@@ -183,41 +220,17 @@ def main():
         cursor = get_jetstream_cursor()
         try:
             asyncio.run(consume(dids, conn, stats, args.seconds, handle_lookup, cursor=cursor))
+            conn.commit()
+            nodes, edges, node_community, metrics = finalize(cur, cache, stats)
+            conn.commit()
         except BaseException as exc:
             finish_collection_run(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
             raise
-        conn.commit()
-        process_sentiment_queue(cur, cache)
-        cur.execute(
-            "SELECT did, handle, display_name, entity_type, party, role, is_seed FROM nodes"
-        )
-        nodes = [
-            {
-                "did": row[0],
-                "handle": row[1],
-                "display_name": row[2],
-                "entity_type": row[3],
-                "party": row[4],
-                "role": row[5],
-                "is_seed": row[6],
-            }
-            for row in cur.fetchall()
-        ]
-        cur.execute("SELECT source_did, target_did, kind, ref_uri FROM edges")
-        edges = [
-            {"source_did": row[0], "target_did": row[1], "kind": row[2], "ref_uri": row[3]}
-            for row in cur.fetchall()
-        ]
-        with neo4j_driver() as driver:
-            write_neo4j(driver, nodes, edges)
-            analyse_and_store(cur, driver, nodes, edges)
-        cur.execute("SELECT count(*) FROM nodes")
-        stats["nodes"] = cur.fetchone()[0]
-        cur.execute("SELECT count(*) FROM edges")
-        stats["edges"] = cur.fetchone()[0]
-        cur.execute("SELECT count(*) FROM posts")
-        stats["contents"] = cur.fetchone()[0]
-        conn.commit()
+        try:
+            with neo4j_driver() as driver:
+                publish_neo4j(driver, nodes, edges, node_community, metrics)
+        except Exception as exc:
+            print(f"publication Neo4j en échec (ignorée) : {exc}")
         status = run_status(failed_seeds)
         stats["failed_seeds"] = failed_seeds
         finish_collection_run(run_id, status, stats, failed_seeds=failed_seeds)
