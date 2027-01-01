@@ -95,6 +95,16 @@ def test_graph_zoom(page):
     camera_changed(page, eye_before)
 
 
+def test_camera_fixed_at_load(page):
+    """F2 : la caméra reste fixe au chargement et au changement de vue
+    (plus de distance adaptative calculée sur les coordonnées brutes)."""
+    eye = camera_eye(page)
+    assert eye == {"x": 1.5, "y": 1.5, "z": 1.2}
+    page.click("#view-full")
+    page.wait_for_timeout(800)
+    assert camera_eye(page) == eye
+
+
 def test_hover_node_with_real_mouse(page):
     """Le picking 3D doit répondre à un vrai survol souris (interactivité du graphe)."""
     page.evaluate("window._hover = 0; document.getElementById('graph').on('plotly_hover', () => window._hover++)")

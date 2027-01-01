@@ -62,15 +62,22 @@ def community_metrics(graph, communities, edges):
     return node_community, metrics
 
 
-def layout_graph(graph):
+def layout_k(count):
+    """Dispersion cible du layout spring : k par défaut (1/√n) amplifié pour les
+    grands graphes afin de limiter les amas, sans multiplier les coordonnées."""
+    if count <= 1:
+        return 1.0
+    return max(1.0, (count / 100) ** (1 / 3)) / math.sqrt(count)
+
+
+def layout_graph(graph, k=None):
     count = graph.number_of_nodes()
     if count == 0:
         return {}
     if count == 1:
         return {next(iter(graph.nodes)): (0.0, 0.0, 0.0)}
-    positions = nx.spring_layout(graph, dim=3, seed=42, weight="weight")
-    scale = max(1.0, (count / 100) ** (1 / 3))
+    positions = nx.spring_layout(graph, dim=3, seed=42, weight="weight", k=k or layout_k(count))
     return {
-        node: tuple(coordinate * scale for coordinate in position)
+        node: tuple(position)
         for node, position in positions.items()
     }

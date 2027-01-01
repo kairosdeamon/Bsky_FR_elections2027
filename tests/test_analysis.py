@@ -1,6 +1,9 @@
-import networkx as nx
+import math
 
-from src.analysis.metrics import build_graph, community_metrics, layout_graph, sentiment_fr
+import networkx as nx
+import pytest
+
+from src.analysis.metrics import build_graph, community_metrics, layout_graph, layout_k, sentiment_fr
 
 
 def test_sentiment_fr():
@@ -53,16 +56,18 @@ def test_community_metrics_loyalty_null_without_interactions():
     assert metrics["a"]["pagerank"] > 0
 
 
-def test_layout_graph_dynamic_spacing():
-    def weighted(graph):
-        for source, target in graph.edges:
-            graph[source][target]["weight"] = 1
-        return graph
+def test_layout_k_adapts_to_count():
+    assert layout_k(0) == 1.0
+    assert layout_k(1) == 1.0
+    assert layout_k(50) == pytest.approx(1 / math.sqrt(50))
+    assert layout_k(500) == pytest.approx(max(1.0, 5 ** (1 / 3)) / math.sqrt(500))
+    assert layout_k(500) > 1 / math.sqrt(500)
+    assert layout_k(1400) * math.sqrt(1400) > layout_k(500) * math.sqrt(500)
 
-    def extent(graph):
-        positions = layout_graph(graph)
-        return max(max(abs(coordinate) for coordinate in position) for position in positions.values())
 
-    small = weighted(nx.gnm_random_graph(50, 120, seed=1))
-    large = weighted(nx.gnm_random_graph(500, 2000, seed=1))
-    assert extent(large) > extent(small)
+def test_layout_graph_positions_normalized():
+    graph = nx.gnm_random_graph(200, 400, seed=1)
+    positions = layout_graph(graph)
+    extent = max(max(abs(coordinate) for coordinate in position) for position in positions.values())
+    assert extent <= 2.0
+    assert len(positions) == graph.number_of_nodes()
