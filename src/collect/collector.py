@@ -8,8 +8,9 @@ from pathlib import Path
 import networkx as nx
 import requests
 
-from analysis import build_graph, community_metrics, layout_graph
-from db import (
+from ..analysis.metrics import build_graph, community_metrics, layout_graph
+from ..analysis.sentiment import SentimentQualifier
+from ..storage.db import (
     completed_run_stats,
     finish_collection_run,
     init_db,
@@ -20,7 +21,9 @@ from db import (
     redis_client,
     start_collection_run,
 )
-from sentiment import SentimentQualifier
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+SEEDS_PATH = ROOT_DIR / "seeds.json"
 
 API_BASE = "https://public.api.bsky.app/xrpc/"
 QUEUE_KEY = "politoscope:queue:sentiment"
@@ -62,8 +65,9 @@ def sanitize(value):
 
 def analysis_fingerprint():
     digest = hashlib.sha256()
-    for name in ("analysis.py", "sentiment.py"):
-        digest.update(Path(__file__).with_name(name).read_bytes())
+    base = Path(__file__).resolve().parents[1] / "analysis"
+    for name in ("metrics.py", "sentiment.py"):
+        digest.update((base / name).read_bytes())
     return digest.hexdigest()
 
 
@@ -379,7 +383,7 @@ def analyse_and_store(cur, driver, nodes, edges):
 
 
 def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False, run_id=None):
-    seeds = json.loads(Path(__file__).with_name("seeds.json").read_text(encoding="utf-8"))
+    seeds = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     cache = redis_client()
     client = BlueskyClient(cache, use_cache=not force)
@@ -469,7 +473,7 @@ def cache_reusable(latest_run, key):
 
 def collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False):
     init_db()
-    seeds = json.loads(Path(__file__).with_name("seeds.json").read_text(encoding="utf-8"))
+    seeds = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
     window_start = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
     key = params_key(days, max_pages, max_threads, max_replies, seeds, window_start, analysis_fingerprint())
     if not force:

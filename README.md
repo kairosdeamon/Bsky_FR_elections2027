@@ -8,10 +8,11 @@ La méthodologie détaillée (principes, sources, collectes, analyse, qualité e
 
 ## Architecture
 
-- **Collecte** : API publique Bluesky (`getProfile`, `getAuthorFeed`, `getPostThread`, `getFollows`) pour la collecte par lots, et firehose **Jetstream** (`jetstream.py`) pour la collecte temps réel des posts des seeds (`wantedDids` + `wantedCollections`, reconnexion avec curseur `time_us`).
+- **Organisation** : code en paquet `src/` — `collect/` (collecte par lots et Jetstream), `analysis/` (métriques, sentiment, rendu graphique), `storage/` (accès PostgreSQL/Redis/Neo4j), `api/` (FastAPI). Commandes : `python -m src.collect.collector`, `python -m src.collect.jetstream`, `python -m uvicorn src.api.app:app`.
+- **Collecte** : API publique Bluesky (`getProfile`, `getAuthorFeed`, `getPostThread`, `getFollows`) pour la collecte par lots, et firehose **Jetstream** (`src/collect/jetstream.py`) pour la collecte temps réel des posts des seeds (`wantedDids` + `wantedCollections`, reconnexion avec curseur `time_us`).
 - **PostgreSQL** : nœuds, contenus, liens et métriques.
 - **Redis** : cache des réponses API, file de qualification du sentiment et cache des qualifiers LLM (24 h).
-- **Sentiment** : qualificateur LLM Mistral (`sentiment.py`) derrière l’interface existante. Sans `MISTRAL_API_KEY`, ou en cas d’échec API, repli automatique sur le lexique `sentiment.sentiment_fr`. La source (`llm` ou `lexicon`) est stockée dans `posts.sentiment_source` et exposée par l’API. Modèle configurable via `MISTRAL_MODEL` (défaut `mistral-small-latest`).
+- **Sentiment** : qualificateur LLM Mistral (`src/analysis/sentiment.py`) derrière l’interface existante. Sans `MISTRAL_API_KEY`, ou en cas d’échec API, repli automatique sur le lexique `src.analysis.sentiment.sentiment_fr`. La source (`llm` ou `lexicon`) est stockée dans `posts.sentiment_source` et exposée par l’API. Modèle configurable via `MISTRAL_MODEL` (défaut `mistral-small-latest`).
 - **Neo4j** : graphe des comptes et interactions.
 - **Communautés** : Louvain via NetworkX, positions 3D par layout spring avec **écartement adaptatif au nombre de nœuds** (facteur `N^(1/3)`, caméra auto-ajustée) et **taille des marqueurs proportionnelle à la centralité eigenvector** — méthode inspirée de Gaumont et al. (2018, PLOS ONE).
 - **Frontend** : Plotly 3D, clic sur un nœud, panneau latéral avec contenu intégral. Le **Graphe complet** n’affiche que les **profils de confiance** ; la vue **Untrusted profils** affiche le graphe complet avec les imposteurs/non-officiels marqués. Vue **Timeline** : Sankey des interactions **entre communautés** (centré sur les candidats présidentiels), valeurs cumulées posts/reposts/commentaires, **curseur de dates** et détail coloré au survol d’un flux ; vue **Indicateurs**.
@@ -23,8 +24,8 @@ docker compose up -d
 python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
-python collector.py --days 14
-uvicorn app:app --host 127.0.0.1 --port 8000
+python -m src.collect.collector --days 14
+python -m uvicorn src.api.app:app --host 127.0.0.1 --port 8000
 ```
 
 Le cache de collecte est rattaché au **dernier run terminé** : une collecte est réutilisée depuis `collection_runs` uniquement si le run le plus récent est `completed` **et** a les mêmes paramètres **et** la même date de fenêtre (`today - days`, incluse dans `params_key`, avec une empreinte du code d’analyse). Après une collecte avec d’autres paramètres ou un run en échec/`partial`, la même commande relance une collecte complète au lieu d’afficher des statistiques obsolètes. `--force` force toujours une recollecte (sans cache API).
@@ -36,7 +37,7 @@ Pour le qualificateur LLM, exporter `MISTRAL_API_KEY` avant la collecte (optionn
 Collecte temps réel Jetstream des posts des seeds, bornée dans le temps pour un test :
 
 ```bash
-python jetstream.py --seconds 60
+python -m src.collect.jetstream --seconds 60
 ```
 
 Ouvrir `http://127.0.0.1:8000`.
@@ -85,7 +86,7 @@ La vérification réseau ne fait pas partie des tests CI ; `tests/test_seeds.py`
 Régénérer l’image :
 
 ```bash
-python render_graph.py
+python -m src.analysis.render_graph
 ```
 
 ## Limites du prototype

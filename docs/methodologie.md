@@ -38,8 +38,8 @@ flowchart TD
     JET["Jetstream<br/>firehose temps réel"]
   end
   subgraph Collecte["Pipelines de collecte"]
-    BATCH["collector.py<br/>collecte par lots"]
-    RT["jetstream.py<br/>collecte temps réel"]
+    BATCH["src/collect/collector.py<br/>collecte par lots"]
+    RT["src/collect/jetstream.py<br/>collecte temps réel"]
   end
   subgraph Stockage["Stockage centralisé"]
     PG[("PostgreSQL<br/>nodes, posts, edges,<br/>collection_runs")]

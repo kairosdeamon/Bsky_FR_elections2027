@@ -10,10 +10,10 @@ import pytest
 from fastapi.testclient import TestClient
 from neo4j import GraphDatabase
 
-import collector
+import src.collect.collector as collector
 import redis
-from app import app
-from db import NEO4J_PASSWORD, NEO4J_URI, NEO4J_USER, REDIS_URL, pg_connect
+from src.api.app import app
+from src.storage.db import NEO4J_PASSWORD, NEO4J_URI, NEO4J_USER, REDIS_URL, pg_connect
 
 
 def _services_up():

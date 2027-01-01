@@ -1,6 +1,6 @@
 # Sources de Données & Pipelines de Collecte
 
-Toutes les données viennent de **sources publiques Bluesky**. Deux pipelines les ingèrent : une **collecte par lots** (`collector.py`) qui rebuild le corpus sur une fenêtre glissante, et une **collecte temps réel** (`jetstream.py`) qui consomme le firehose Jetstream pour les posts des seeds. Chaque écriture est un upsert idempotent sur l’identifiant source (DID pour les comptes, URI `at://` pour les contenus).
+Toutes les données viennent de **sources publiques Bluesky**. Deux pipelines les ingèrent : une **collecte par lots** (`src/collect/collector.py`) qui rebuild le corpus sur une fenêtre glissante, et une **collecte temps réel** (`src/collect/jetstream.py`) qui consomme le firehose Jetstream pour les posts des seeds. Chaque écriture est un upsert idempotent sur l’identifiant source (DID pour les comptes, URI `at://` pour les contenus).
 
 ---
 
@@ -19,9 +19,9 @@ Les comptes sans compte Bluesky officiel vérifiable, et ceux portant un label d
 
 ---
 
-## 📦 Collecte par Lots — `collector.py`
+## 📦 Collecte par Lots — `src/collect/collector.py`
 
-Commande : `python collector.py --days 14`. Le déroulé d’un passage :
+Commande : `python -m src.collect.collector --days 14`. Le déroulé d’un passage :
 
 1. **Initialisation** : schéma PostgreSQL, ping Redis et Neo4j (`init_db`) ; ouverture d’un run `collection_runs` (`started_at`, `days`, `status = running`) ;
 2. **Staging** : création d’un schéma `staging_<run_id>` avec des tables `LIKE public.*` et `search_path` pointé dessus — les tables publiques ne sont pas verrouillées pendant les appels réseau ;
@@ -37,9 +37,9 @@ Commande : `python collector.py --days 14`. Le déroulé d’un passage :
 
 ---
 
-## 📡 Collecte Temps Réel — `jetstream.py`
+## 📡 Collecte Temps Réel — `src/collect/jetstream.py`
 
-Commande : `python jetstream.py --seconds 60`. Le déroulé :
+Commande : `python -m src.collect.jetstream --seconds 60`. Le déroulé :
 
 1. **Résolution des seeds** : chaque handle de `seeds.json` est résolue en DID via `getProfile` (les échecs sont journalisés) ; les profils sont upsertés comme dans la collecte par lots ;
 2. **Subscription Jetstream** avec `wantedCollections=app.bsky.feed.post` et un paramètre `wantedDids` par seed : le filtrage est fait **côté serveur**, le flux ne transporte que les contenus utiles ;
@@ -75,4 +75,4 @@ Commande : `python jetstream.py --seconds 60`. Le déroulé :
 
 La table `jetstream_state` persiste le curseur `time_us` de la collecte temps réel.
 
-Voir le détail des tables dans le schéma de `db.py`.
+Voir le détail des tables dans le schéma de `src/storage/db.py`.

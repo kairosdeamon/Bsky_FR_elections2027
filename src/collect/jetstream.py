@@ -8,8 +8,9 @@ from urllib.parse import urlencode
 
 import websockets
 
-from collector import (
+from .collector import (
     BlueskyClient,
+    SEEDS_PATH,
     analyse_and_store,
     did_from_uri,
     process_sentiment_queue,
@@ -20,7 +21,7 @@ from collector import (
     upsert_post,
     write_neo4j,
 )
-from db import (
+from ..storage.db import (
     finish_collection_run,
     get_jetstream_cursor,
     init_db,
@@ -146,7 +147,7 @@ def main():
     args = parser.parse_args()
 
     init_db()
-    seeds = json.loads(Path(__file__).with_name("seeds.json").read_text(encoding="utf-8"))
+    seeds = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
     cache = redis_client()
     client = BlueskyClient(cache)
     stats = {"posts": 0, "comments": 0}

@@ -8,9 +8,9 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from db import init_db, neo4j_driver, pg_cursor, redis_client
+from ..storage.db import init_db, neo4j_driver, pg_cursor, redis_client
 
-BASE_DIR = Path(__file__).parent
+BASE_DIR = Path(__file__).resolve().parents[2]
 
 
 @asynccontextmanager

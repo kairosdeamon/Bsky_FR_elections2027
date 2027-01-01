@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
-import collector
-from collector import (
+import src.collect.collector as collector
+from src.collect.collector import (
     BlueskyClient,
     cache_reusable,
     collect_seed,
@@ -117,7 +117,7 @@ def test_collect_seed_upserts_interaction_authors(monkeypatch):
 
 
 def test_bluesky_client_force_bypasses_cache(monkeypatch):
-    import collector
+    import src.collect.collector as collector
 
     class FakeCache:
         def __init__(self):

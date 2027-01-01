@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from app import app
+from src.api.app import app
 
 
 def test_health_and_graph():

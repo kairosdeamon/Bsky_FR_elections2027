@@ -2,7 +2,7 @@ from datetime import date
 
 from fastapi.testclient import TestClient
 
-import app as app_module
+import src.api.app as app_module
 
 
 def test_sankey_from_to_aliases_and_validation(monkeypatch):

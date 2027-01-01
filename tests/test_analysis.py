@@ -1,6 +1,6 @@
 import networkx as nx
 
-from analysis import build_graph, community_metrics, layout_graph, sentiment_fr
+from src.analysis.metrics import build_graph, community_metrics, layout_graph, sentiment_fr
 
 
 def test_sentiment_fr():

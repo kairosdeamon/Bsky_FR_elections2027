@@ -3,7 +3,7 @@ from collections import defaultdict
 
 import networkx as nx
 
-from sentiment import sentiment_fr
+from .sentiment import sentiment_fr
 
 
 def build_graph(nodes, edges):

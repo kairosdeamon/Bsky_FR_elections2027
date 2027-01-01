@@ -2,9 +2,9 @@ import json
 
 import requests
 
-import sentiment
-from analysis import sentiment_fr
-from sentiment import SentimentQualifier
+import src.analysis.sentiment as sentiment
+from src.analysis.sentiment import sentiment_fr
+from src.analysis.sentiment import SentimentQualifier
 
 
 class FakeCache:

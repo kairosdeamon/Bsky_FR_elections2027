@@ -8,12 +8,13 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d.art3d import Line3DCollection
 
-from db import pg_cursor
+from ..storage.db import pg_cursor
 
-OUTPUT = "docs/graph-test.png"
+ROOT_DIR = Path(__file__).resolve().parents[2]
+OUTPUT = str(ROOT_DIR / "docs" / "graph-test.png")
 SEED_NAMES = {
     seed["handle"]: seed["name"]
-    for seed in json.loads(Path(__file__).with_name("seeds.json").read_text(encoding="utf-8"))
+    for seed in json.loads((ROOT_DIR / "seeds.json").read_text(encoding="utf-8"))
 }
 
 

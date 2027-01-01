@@ -6,7 +6,7 @@ Le corpus collecté est transformé en **graphe de comptes et d’interactions**
 
 ## 🕸️ Construction du Graphe
 
-Code : `analysis.py` (`build_graph`, `community_metrics`, `layout_graph`).
+Code : `src/analysis/metrics.py` (`build_graph`, `community_metrics`, `layout_graph`).
 
 - **Nœuds** : les comptes (`nodes.did`) ;
 - **Arêtes** : `follow`, `reply`, `repost`, avec un **poids de 2** pour `reply` et `repost`, 1 pour `follow` ;
@@ -32,7 +32,7 @@ Ces métriques ne mesurent que les interactions **collectées** sur la fenêtre 
 
 ## 😊 Sentiment : Lexique + Qualificateur LLM
 
-Code : `sentiment.py` (`SentimentQualifier`), interface historique `analysis.sentiment_fr`.
+Code : `src/analysis/sentiment.py` (`SentimentQualifier`), interface historique `src.analysis.sentiment.sentiment_fr`.
 
 Le qualificateur est branché **derrière l’interface de sentiment existante** : chaque post ou commentaire non qualifié reçoit un `(score, label, source)`.
 
