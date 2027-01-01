@@ -23,7 +23,7 @@ Les comptes sans compte Bluesky officiel vérifiable, et ceux portant un label d
 
 Commande : `python -m src.collect.collector --days 14`. Le déroulé d’un passage :
 
-1. **Initialisation** : schéma PostgreSQL, ping Redis et Neo4j (`init_db`) ; ouverture d’un run `collection_runs` (`started_at`, `days`, `status = running`) ;
+1. **Initialisation** : migrations PostgreSQL via la commande dédiée `python -m src.storage.db` (verrou consultatif) ; ping Redis et Neo4j (`init_db`, sans DDL) ; prise du verrou consultatif `pg_try_advisory_lock` avant tout DDL (un seul écrivain à la fois) ; ouverture d’un run `collection_runs` (`started_at`, `days`, `status = running`) ;
 2. **Staging** : création d’un schéma `staging_<run_id>` avec des tables `LIKE public.*` et `search_path` pointé dessus — les tables publiques ne sont pas verrouillées pendant les appels réseau ;
 3. **Pour chaque seed**, dans l’ordre de `seeds.json`, dans une **savepoint** (`conn.transaction()`) : un échec annule seulement ce seed et est journalisé (`failed_seeds`) ;
    - résolution du profil (`getProfile`) et upsert du nœud ;

@@ -15,7 +15,8 @@ cd Bsky_FR_elections2027
 docker compose up -d
 python3 -m venv .venv
 . .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-lock.txt
+python -m src.storage.db
 ```
 
 Copier [.env.example](.env.example) si vous souhaitez configurer les variables d’environnement. Ne committez jamais de secrets (`.env`, clés API).

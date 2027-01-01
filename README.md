@@ -23,7 +23,8 @@ La méthodologie détaillée (principes, sources, collectes, analyse, qualité e
 docker compose up -d
 python3 -m venv .venv
 . .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-lock.txt
+python -m src.storage.db
 python -m src.collect.collector --days 14
 python -m uvicorn src.api.app:app --host 127.0.0.1 --port 8000
 ```
@@ -60,7 +61,7 @@ python -m playwright install chromium
 BROWSER_TESTS=1 python -m pytest tests/browser -q
 ```
 
-Ils couvrent le rendu du graphe, la rotation, le zoom, le survol et le clic sur un nœud, le filtrage des profils de confiance, la vue Untrusted profils, l’écartement des nœuds, le Sankey inter-communautés avec curseur de dates et dashboard indicateurs. Ils sont ignorés par la CI classique. Limite connue : sous Chromium automatisé (SwiftShader), l’émission `plotly_click` ne se déclenche pas avec les événements CDP ; le test du clic émet donc l’événement Plotly pour valider le câblage clic → panneau, et le test de survol réel valide le picking 3D.
+Ils couvrent le rendu du graphe, la rotation, le zoom, le survol et le clic sur un nœud, le filtrage des profils de confiance, la vue Untrusted profils, l’écartement des nœuds, le Sankey inter-communautés avec curseur de dates et dashboard indicateurs. Ils sont aussi exécutés par la CI. Limite connue : sous Chromium automatisé (SwiftShader), l’émission `plotly_click` ne se déclenche pas avec les événements CDP ; le test du clic émet donc l’événement Plotly pour valider le câblage clic → panneau, et le test de survol réel valide le picking 3D.
 
 ## CI
 

@@ -14,6 +14,7 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://:local-dev-only@127.0.0.1:6379/0")
 NEO4J_URI = os.getenv("NEO4J_URI", "bolt://127.0.0.1:7687")
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "local-dev-only")
+COLLECT_LOCK_KEY = 727272
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS nodes (
@@ -125,14 +126,26 @@ def neo4j_driver():
     return GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
 
 
+def migrate():
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_lock(%s)", (COLLECT_LOCK_KEY,))
+            cur.execute(_SCHEMA)
+        conn.commit()
+
+
 def init_db():
     with pg_cursor() as cur:
-        cur.execute(_SCHEMA)
-    r = redis_client()
-    r.ping()
+        cur.execute("SELECT 1")
+    redis_client().ping()
     with neo4j_driver() as driver:
         with driver.session() as session:
             session.run("RETURN 1").single()
+
+
+if __name__ == "__main__":
+    migrate()
+    print("migrations appliquées")
 
 
 def start_collection_run(days, params_key=None):

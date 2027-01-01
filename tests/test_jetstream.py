@@ -78,8 +78,7 @@ def test_store_message_post_and_comment():
     stats = {"posts": 0, "comments": 0}
     assert store_message(cur, make_message(), stats, handle_lookup=lambda did: "alice.bsky.social")
     assert stats == {"posts": 1, "comments": 0}
-    insert = cur.calls[0]
-    assert "INSERT INTO posts" in insert[0]
+    insert = next(call for call in cur.calls if "INSERT INTO posts" in call[0])
     assert insert[1][2] == "alice.bsky.social"
 
     record = {"text": "reply", "reply": {"parent": {"uri": "at://did:plc:bob/app.bsky.feed.post/abc"}}}
@@ -88,6 +87,16 @@ def test_store_message_post_and_comment():
     edge = cur.calls[-1]
     assert "INSERT INTO edges" in edge[0]
     assert edge[1][:3] == ("did:plc:alice", "did:plc:bob", "reply")
+
+
+def test_store_message_ensures_nodes_for_author_and_target():
+    cur = FakeCursor()
+    stats = {"posts": 0, "comments": 0}
+    record = {"text": "reply", "reply": {"parent": {"uri": "at://did:plc:bob/app.bsky.feed.post/abc"}}}
+    assert store_message(cur, make_message(record=record), stats)
+    node_inserts = [call[1][0] for call in cur.calls if "INSERT INTO nodes (did)" in call[0]]
+    assert "did:plc:alice" in node_inserts
+    assert "did:plc:bob" in node_inserts
 
 
 def test_store_message_delete():

@@ -13,7 +13,7 @@ from neo4j import GraphDatabase
 import src.collect.collector as collector
 import redis
 from src.api.app import app
-from src.storage.db import NEO4J_PASSWORD, NEO4J_URI, NEO4J_USER, REDIS_URL, pg_connect
+from src.storage.db import COLLECT_LOCK_KEY, NEO4J_PASSWORD, NEO4J_URI, NEO4J_USER, REDIS_URL, migrate, pg_connect
 
 
 def _services_up():
@@ -25,6 +25,7 @@ def _services_up():
         with GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD)) as driver:
             with driver.session() as session:
                 session.run("RETURN 1").single()
+        migrate()
         return True
     except Exception:
         return False
@@ -136,3 +137,27 @@ def test_total_failure_preserves_corpus(monkeypatch):
             leftover = cur.fetchall()
     assert after == before
     assert leftover == []
+
+
+def test_seed_profile_not_overwritten_by_author_view():
+    from src.collect.collector import upsert_node
+
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            upsert_node(cur, {"did": "did:plc:probe", "handle": "probe", "description": "bio complete"}, {"role": "candidat"})
+            upsert_node(cur, {"did": "did:plc:probe", "handle": "probe"})
+            cur.execute("SELECT description, raw ? 'description' FROM nodes WHERE did = 'did:plc:probe'")
+            description, has_description = cur.fetchone()
+            assert description == "bio complete"
+            assert has_description is True
+        conn.rollback()
+
+
+def test_collect_refused_when_lock_held(monkeypatch):
+    _collect(monkeypatch, force=True)
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_try_advisory_lock(%s)", (COLLECT_LOCK_KEY,))
+            assert cur.fetchone()[0]
+            with pytest.raises(RuntimeError):
+                _collect(monkeypatch, force=True)

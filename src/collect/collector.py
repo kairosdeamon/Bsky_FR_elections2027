@@ -12,6 +12,7 @@ import requests
 from ..analysis.metrics import build_graph, community_metrics, layout_graph
 from ..analysis.sentiment import SentimentQualifier
 from ..storage.db import (
+    COLLECT_LOCK_KEY,
     completed_run_stats,
     finish_collection_run,
     init_db,
@@ -131,6 +132,10 @@ class BlueskyClient:
         return self.get("app.bsky.graph.getFollows", params)
 
 
+def is_full_profile(profile):
+    return "description" in profile or "followersCount" in profile
+
+
 def upsert_node(cur, profile, seed=None):
     did = profile["did"]
     cur.execute(
@@ -138,15 +143,15 @@ def upsert_node(cur, profile, seed=None):
         INSERT INTO nodes (did, handle, display_name, description, entity_type, party, role, linkedin, is_seed, raw)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
         ON CONFLICT (did) DO UPDATE SET
-            handle = EXCLUDED.handle,
-            display_name = EXCLUDED.display_name,
-            description = EXCLUDED.description,
+            handle = COALESCE(EXCLUDED.handle, nodes.handle),
+            display_name = COALESCE(EXCLUDED.display_name, nodes.display_name),
+            description = COALESCE(EXCLUDED.description, nodes.description),
             entity_type = COALESCE(EXCLUDED.entity_type, nodes.entity_type),
             party = COALESCE(EXCLUDED.party, nodes.party),
             role = COALESCE(EXCLUDED.role, nodes.role),
             linkedin = COALESCE(EXCLUDED.linkedin, nodes.linkedin),
             is_seed = nodes.is_seed OR EXCLUDED.is_seed,
-            raw = EXCLUDED.raw,
+            raw = CASE WHEN %s::boolean THEN EXCLUDED.raw ELSE nodes.raw END,
             updated_at = now()
         """,
         (
@@ -160,6 +165,7 @@ def upsert_node(cur, profile, seed=None):
             (seed or {}).get("linkedin"),
             bool(seed),
             json.dumps(profile, ensure_ascii=False),
+            is_full_profile(profile),
         ),
     )
     return did
@@ -400,6 +406,9 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
     schema = f"staging_{run_id or 'tmp'}"
     with pg_connect() as conn, neo4j_driver() as driver:
         with conn.cursor() as cur:
+            cur.execute("SELECT pg_try_advisory_lock(%s)", (COLLECT_LOCK_KEY,))
+            if not cur.fetchone()[0]:
+                raise RuntimeError("une autre collecte ou un jetstream est en cours")
             cur.execute(f"CREATE SCHEMA {schema}")
             for table in ("nodes", "posts", "edges"):
                 cur.execute(f"CREATE TABLE {schema}.{table} (LIKE public.{table} INCLUDING ALL)")
@@ -448,14 +457,12 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
             stats["edges"] = cur.fetchone()[0]
             cur.execute("SELECT count(*) FROM posts")
             stats["contents"] = cur.fetchone()[0]
-        conn.commit()
-    with pg_connect() as conn:
-        with conn.cursor() as cur:
+            conn.commit()
             cur.execute("TRUNCATE public.edges, public.posts, public.nodes")
             for table in ("nodes", "posts", "edges"):
                 cur.execute(f"INSERT INTO public.{table} SELECT * FROM {schema}.{table}")
             cur.execute(f"DROP SCHEMA {schema} CASCADE")
-        conn.commit()
+            conn.commit()
     stats["failed_seeds"] = failed_seeds
     print(json.dumps(stats, ensure_ascii=False, indent=2))
     return stats, run_status(failed_seeds)

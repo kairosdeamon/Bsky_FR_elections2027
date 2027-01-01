@@ -13,6 +13,7 @@ from .collector import (
     SEEDS_PATH,
     analyse_and_store,
     did_from_uri,
+    ensure_node,
     process_sentiment_queue,
     run_status,
     sanitize,
@@ -22,6 +23,7 @@ from .collector import (
     write_neo4j,
 )
 from ..storage.db import (
+    COLLECT_LOCK_KEY,
     finish_collection_run,
     get_jetstream_cursor,
     init_db,
@@ -96,9 +98,11 @@ def store_message(cur, message, stats, handle_lookup=None):
         handle = handle_lookup(post["author"]["did"])
         if handle:
             post["author"]["handle"] = handle
+    ensure_node(cur, post["author"]["did"])
     upsert_post(cur, post)
     edge = reply_edge(post)
     if edge:
+        ensure_node(cur, edge[1])
         upsert_edge(cur, *edge)
         stats["comments"] += 1
     else:
@@ -154,6 +158,9 @@ def main():
     failed_seeds = []
     with pg_connect() as conn:
         cur = conn.cursor()
+        cur.execute("SELECT pg_try_advisory_lock(%s)", (COLLECT_LOCK_KEY,))
+        if not cur.fetchone()[0]:
+            raise SystemExit("une autre collecte ou un jetstream est en cours")
         dids = []
         for seed in seeds:
             try:
