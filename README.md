@@ -30,7 +30,7 @@ python -m uvicorn src.api.app:app --host 127.0.0.1 --port 8000
 
 Le cache de collecte est rattaché au **dernier run terminé** : une collecte est réutilisée depuis `collection_runs` uniquement si le run le plus récent est `completed` **et** a les mêmes paramètres **et** la même date de fenêtre (`today - days`, incluse dans `params_key`, avec une empreinte du code d’analyse). Après une collecte avec d’autres paramètres ou un run en échec/`partial`, la même commande relance une collecte complète au lieu d’afficher des statistiques obsolètes. `--force` force toujours une recollecte (sans cache API).
 
-La collecte écrit dans un **schéma de staging** puis bascule les tables publiques en **transaction courte** : l’API reste disponible pendant la collecte. Un seed en échec est journalisé sans interrompre le passage ; si des seeds ont échoué, le run est marqué **`partial`** (avec la liste `failed_seeds`) et n’est **pas** réutilisable par le cache.
+La collecte écrit dans un **schéma de staging** puis bascule les tables publiques en **transaction courte** : l’API reste disponible pendant la collecte. Un seed en échec est journalisé sans interrompre le passage ; si des seeds ont échoué, le run est marqué **`partial`** (avec la liste `failed_seeds`) et n’est **pas** réutilisable par le cache. La publication est **annulée** si le nombre de seeds réussis est inférieur au seuil (`--min-seed-ratio`, défaut `0,9`) : le corpus existant est préservé et le run est marqué `failed`.
 
 Pour le qualificateur LLM, exporter `MISTRAL_API_KEY` avant la collecte (optionnel : sans clé, le lexique est utilisé). Voir [.env.example](.env.example) pour les variables d’environnement.
 

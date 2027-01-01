@@ -5,6 +5,7 @@ from src.collect.collector import (
     BlueskyClient,
     cache_reusable,
     collect_seed,
+    min_required_seeds,
     params_key,
     run_status,
     sanitize,
@@ -44,6 +45,13 @@ def test_params_key_includes_analysis_version():
 def test_run_status():
     assert run_status([]) == "completed"
     assert run_status(["seed.a"]) == "partial"
+
+
+def test_min_required_seeds():
+    assert min_required_seeds(35, 0.9) == 32
+    assert min_required_seeds(1, 0.9) == 1
+    assert min_required_seeds(10, 0.5) == 5
+    assert min_required_seeds(0, 0.9) == 1
 
 
 def test_sanitize_removes_nul():

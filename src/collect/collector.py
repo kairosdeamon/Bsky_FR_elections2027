@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import json
+import math
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -73,6 +74,13 @@ def analysis_fingerprint():
 
 def run_status(failed_seeds):
     return "partial" if failed_seeds else "completed"
+
+
+MIN_SEED_SUCCESS_RATIO = 0.9
+
+
+def min_required_seeds(total, ratio=MIN_SEED_SUCCESS_RATIO):
+    return max(1, math.ceil(total * ratio))
 
 
 class BlueskyClient:
@@ -382,7 +390,7 @@ def analyse_and_store(cur, driver, nodes, edges):
             ).consume()
 
 
-def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False, run_id=None):
+def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False, run_id=None, min_seed_ratio=MIN_SEED_SUCCESS_RATIO):
     seeds = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     cache = redis_client()
@@ -405,6 +413,12 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
                 except Exception as exc:
                     failed_seeds.append(seed["handle"])
                     print(f"seed failed: {seed['handle']}: {exc}")
+            required = min_required_seeds(len(seeds), min_seed_ratio)
+            if stats["seeds"] < required:
+                raise RuntimeError(
+                    f"publication annulée : {stats['seeds']}/{len(seeds)} seeds réussis "
+                    f"(seuil {required}) ; corpus existant préservé"
+                )
             process_sentiment_queue(cur, cache)
             cur.execute(
                 "SELECT did, handle, display_name, entity_type, party, role, is_seed FROM nodes"
@@ -471,7 +485,7 @@ def cache_reusable(latest_run, key):
     )
 
 
-def collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False):
+def collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False, min_seed_ratio=MIN_SEED_SUCCESS_RATIO):
     init_db()
     seeds = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
     window_start = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
@@ -486,7 +500,7 @@ def collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False):
                 return cached
     run_id = start_collection_run(days, key)
     try:
-        stats, status = _collect(days, max_pages, max_threads, max_replies, force=force, run_id=run_id)
+        stats, status = _collect(days, max_pages, max_threads, max_replies, force=force, run_id=run_id, min_seed_ratio=min_seed_ratio)
     except BaseException as exc:
         finish_collection_run(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
         raise
@@ -501,8 +515,9 @@ def main():
     parser.add_argument("--max-threads", type=int, default=20)
     parser.add_argument("--max-replies", type=int, default=50)
     parser.add_argument("--force", action="store_true", help="force une nouvelle collecte même si les paramètres sont identiques")
+    parser.add_argument("--min-seed-ratio", type=float, default=MIN_SEED_SUCCESS_RATIO, help="ratio minimal de seeds réussis requis pour publier le corpus")
     args = parser.parse_args()
-    collect(args.days, args.max_pages, args.max_threads, args.max_replies, force=args.force)
+    collect(args.days, args.max_pages, args.max_threads, args.max_replies, force=args.force, min_seed_ratio=args.min_seed_ratio)
 
 
 if __name__ == "__main__":

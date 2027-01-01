@@ -33,7 +33,7 @@ Commande : `python -m src.collect.collector --days 14`. Le déroulé d’un pass
 4. **Qualification du sentiment** de tous les posts sans score (`process_sentiment_queue`, voir [Analyse & enrichissement](analyse-et-enrichissement.md)) ;
 5. **Analyse du graphe** : communautés, métriques, positions 3D, écriture PostgreSQL (staging) et refresh Neo4j ;
 6. **Bascule courte** : `TRUNCATE` des tables publiques + `INSERT … SELECT` depuis le staging + `DROP SCHEMA`, dans une transaction brève ;
-7. **Clôture du run** : `collection_runs` passe à `completed`, ou à **`partial`** si des seeds ont échoué (avec `failed_seeds`), ou à `failed` avec l’erreur. Seuls les runs `completed` sont réutilisables par le cache.
+7. **Clôture du run** : si le nombre de seeds réussis est inférieur au seuil `--min-seed-ratio` (défaut `0,9`), la publication est **annulée** : le staging est annulé, le corpus existant est préservé et le run est marqué `failed`. Sinon, `collection_runs` passe à `completed`, ou à **`partial`** si des seeds ont échoué (avec `failed_seeds`), ou à `failed` avec l’erreur. Seuls les runs `completed` sont réutilisables par le cache.
 
 ---
 

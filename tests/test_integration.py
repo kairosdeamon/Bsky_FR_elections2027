@@ -34,11 +34,12 @@ pytestmark = pytest.mark.skipif(not _services_up(), reason="services PostgreSQL/
 
 
 class FakeBluesky:
-    def __init__(self, fail_handle=None):
+    def __init__(self, fail_handle=None, fail_all=False):
         self.fail_handle = fail_handle
+        self.fail_all = fail_all
 
     def profile(self, handle):
-        if handle == self.fail_handle:
+        if self.fail_all or handle == self.fail_handle:
             raise RuntimeError("boom")
         return {"did": "did:plc:" + handle.replace(".", "_"), "handle": handle, "displayName": handle}
 
@@ -66,9 +67,9 @@ class FakeBluesky:
         return {"thread": {"replies": [{"post": reply}]}}
 
 
-def _collect(monkeypatch, fail_handle=None, force=False):
+def _collect(monkeypatch, fail_handle=None, fail_all=False, force=False):
     monkeypatch.setattr(collector.time, "sleep", lambda *args: None)
-    monkeypatch.setattr(collector, "BlueskyClient", lambda cache, use_cache=True: FakeBluesky(fail_handle))
+    monkeypatch.setattr(collector, "BlueskyClient", lambda cache, use_cache=True: FakeBluesky(fail_handle, fail_all))
     return collector.collect(days=3, max_pages=1, max_threads=1, max_replies=2, force=force)
 
 
@@ -115,3 +116,23 @@ def test_sankey_api_contract(monkeypatch):
     payload = response.json()
     assert "labels" in payload and "links" in payload
     assert client.get("/api/sankey", params={"from": "not-a-date"}).status_code == 422
+
+
+def test_total_failure_preserves_corpus(monkeypatch):
+    _collect(monkeypatch, force=True)
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM nodes")
+            before = cur.fetchone()[0]
+    with pytest.raises(RuntimeError):
+        _collect(monkeypatch, fail_all=True, force=True)
+    _run_id, status, _failed = _latest_run()
+    assert status == "failed"
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM nodes")
+            after = cur.fetchone()[0]
+            cur.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name LIKE 'staging_%'")
+            leftover = cur.fetchall()
+    assert after == before
+    assert leftover == []
