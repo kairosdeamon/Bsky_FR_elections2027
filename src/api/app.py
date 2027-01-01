@@ -8,7 +8,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from ..storage.db import init_db, neo4j_driver, pg_cursor, redis_client
+from ..storage.db import NEO4J_ENABLED, init_db, neo4j_driver, pg_cursor, redis_client
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
@@ -52,14 +52,16 @@ def health():
     except Exception:
         healthy = False
         status["redis"] = "unavailable"
-    try:
-        with neo4j_driver() as driver:
-            with driver.session() as session:
-                session.run("RETURN 1").single()
-        status["neo4j"] = "ok"
-    except Exception:
-        healthy = False
-        status["neo4j"] = "unavailable"
+    if NEO4J_ENABLED:
+        try:
+            with neo4j_driver() as driver:
+                with driver.session() as session:
+                    session.run("RETURN 1").single()
+            status["neo4j"] = "ok"
+        except Exception:
+            status["neo4j"] = "unavailable"
+    else:
+        status["neo4j"] = "disabled"
     if not healthy:
         return JSONResponse(status_code=503, content={"status": "unavailable"})
     return status

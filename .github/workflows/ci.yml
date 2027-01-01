@@ -25,7 +25,7 @@ jobs:
           cache: pip
 
       - name: Start services
-        run: docker compose up -d
+        run: docker compose --profile graph up -d
 
       - name: Wait for services
         run: |
@@ -57,7 +57,7 @@ jobs:
         run: python -m src.storage.db
 
       - name: Run tests
-        run: INTEGRATION=1 python -m pytest -q
+        run: NEO4J_ENABLED=1 INTEGRATION=1 python -m pytest -q
 
       - name: Install browser test dependencies
         run: |
@@ -69,4 +69,4 @@ jobs:
 
       - name: Stop services
         if: always()
-        run: docker compose down -v
+        run: docker compose --profile graph down -v

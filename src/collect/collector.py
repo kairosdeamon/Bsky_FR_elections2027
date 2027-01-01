@@ -14,9 +14,11 @@ from ..analysis.metrics import build_graph, community_metrics, layout_graph
 from ..analysis.sentiment import SentimentQualifier
 from ..storage.db import (
     COLLECT_LOCK_KEY,
+    NEO4J_ENABLED,
     completed_run_stats,
     finish_collection_run,
     init_db,
+    init_neo4j,
     latest_collection_run,
     neo4j_driver,
     pg_connect,
@@ -390,6 +392,9 @@ def analyse_and_store(cur, nodes, edges):
 
 
 def publish_neo4j(driver, nodes, edges, node_community, metrics):
+    if not NEO4J_ENABLED:
+        return
+    init_neo4j()
     write_neo4j(driver, nodes, edges)
     with driver.session() as session:
         for node in nodes:

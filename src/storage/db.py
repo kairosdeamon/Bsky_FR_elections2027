@@ -15,6 +15,7 @@ NEO4J_URI = os.getenv("NEO4J_URI", "bolt://127.0.0.1:7687")
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "local-dev-only")
 COLLECT_LOCK_KEY = 727272
+NEO4J_ENABLED = os.getenv("NEO4J_ENABLED", "0") == "1"
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS nodes (
@@ -138,13 +139,25 @@ def migrate():
         conn.commit()
 
 
+def init_neo4j():
+    if not NEO4J_ENABLED:
+        return
+    with neo4j_driver() as driver:
+        with driver.session() as session:
+            session.run(
+                "CREATE CONSTRAINT account_did_unique IF NOT EXISTS "
+                "FOR (n:Account) REQUIRE n.did IS UNIQUE"
+            ).consume()
+
+
 def init_db():
     with pg_cursor() as cur:
         cur.execute("SELECT 1")
     redis_client().ping()
-    with neo4j_driver() as driver:
-        with driver.session() as session:
-            session.run("RETURN 1").single()
+    if NEO4J_ENABLED:
+        with neo4j_driver() as driver:
+            with driver.session() as session:
+                session.run("RETURN 1").single()
 
 
 if __name__ == "__main__":

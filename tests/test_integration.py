@@ -30,9 +30,10 @@ def _services_up():
             with conn.cursor() as cur:
                 cur.execute("SELECT 1")
         redis.Redis.from_url(REDIS_URL).ping()
-        with GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD)) as driver:
-            with driver.session() as session:
-                session.run("RETURN 1").single()
+        if os.getenv("NEO4J_ENABLED") == "1":
+            with GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD)) as driver:
+                with driver.session() as session:
+                    session.run("RETURN 1").single()
         return True
     except Exception:
         return False

@@ -16,11 +16,20 @@ services:
       - "127.0.0.1:6379:6379"
   neo4j:
     image: neo4j:5-community
+    profiles: ["graph"]
     environment:
       NEO4J_AUTH: neo4j/local-dev-only
     ports:
       - "127.0.0.1:7474:7474"
       - "127.0.0.1:7687:7687"
+    volumes:
+      - neo4jdata:/data
+    healthcheck:
+      test: ["CMD", "cypher-shell", "-u", "neo4j", "-p", "local-dev-only", "RETURN 1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
 
 volumes:
   pgdata:
+  neo4jdata:

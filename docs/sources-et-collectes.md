@@ -23,7 +23,7 @@ Les comptes sans compte Bluesky officiel vérifiable, et ceux portant un label d
 
 Commande : `python -m src.collect.collector --days 14`. Le déroulé d’un passage :
 
-1. **Initialisation** : migrations PostgreSQL via la commande dédiée `python -m src.storage.db` (verrou consultatif) ; ping Redis et Neo4j (`init_db`, sans DDL) ; prise du verrou consultatif `pg_try_advisory_lock` avant tout DDL (un seul écrivain à la fois) ; ouverture d’un run `collection_runs` (`started_at`, `days`, `status = running`) ;
+1. **Initialisation** : migrations PostgreSQL via la commande dédiée `python -m src.storage.db` (verrou consultatif) ; ping Redis et Neo4j (`init_db`, sans DDL ; Neo4j uniquement si `NEO4J_ENABLED=1`) ; prise du verrou consultatif `pg_try_advisory_lock` avant tout DDL (un seul écrivain à la fois) ; ouverture d’un run `collection_runs` (`started_at`, `days`, `status = running`) ;
 2. **Staging** : création d’un schéma `staging_<run_id>` avec des tables `LIKE public.*` et `search_path` pointé dessus — les tables publiques ne sont pas verrouillées pendant les appels réseau ;
 3. **Pour chaque seed**, dans l’ordre de `seeds.json`, dans une **savepoint** (`conn.transaction()`) : un échec annule seulement ce seed et est journalisé (`failed_seeds`) ;
    - résolution du profil (`getProfile`) et upsert du nœud ;
@@ -31,7 +31,7 @@ Commande : `python -m src.collect.collector --days 14`. Le déroulé d’un pass
    - parcours paginé de l’`author feed` (curseur), jusqu’à `--max-pages` pages ou jusqu’à la borne `--days` ; upsert des posts, arêtes `repost` et `reply`, compteurs `posts` / `reposts` / `comments` (les caractères NUL sont assainis) ;
    - pour `--max-threads` posts originaux, lecture du thread (profondeur 1) et upsert de `--max-replies` réponses maximum, avec upsert des auteurs ;
 4. **Qualification du sentiment** de tous les posts sans score (`process_sentiment_queue`, parcours direct des lignes sans file Redis, voir [Analyse & enrichissement](analyse-et-enrichissement.md)) ;
-5. **Analyse du graphe** : communautés, métriques, positions 3D, écriture PostgreSQL (staging) et refresh Neo4j ;
+5. **Analyse du graphe** : communautés, métriques, positions 3D, écriture PostgreSQL (staging) ; publication Neo4j optionnelle (`NEO4J_ENABLED=1`) après commit PostgreSQL, en best-effort ;
 6. **Bascule courte** : suppression des lignes de lot obsolètes et fusion du staging dans les tables publiques **sans écraser les lignes réécrites par Jetstream depuis le début du lot** (`updated_at`), puis `DROP SCHEMA`, dans une transaction brève ;
 7. **Clôture du run** : si le nombre de seeds réussis est inférieur au seuil `--min-seed-ratio` (défaut `0,9`), la publication est **annulée** : le staging est annulé, le corpus existant est préservé et le run est marqué `failed`. Sinon, `collection_runs` passe à `completed`, ou à **`partial`** si des seeds ont échoué (avec `failed_seeds`), ou à `failed` avec l’erreur. Seuls les runs `completed` sont réutilisables par le cache.
 
