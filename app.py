@@ -1,15 +1,26 @@
 import json
+from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from db import init_db, neo4j_driver, pg_cursor, redis_client
 
 BASE_DIR = Path(__file__).parent
-app = FastAPI(title="Bsky_FR_elections2027")
+
+
+@asynccontextmanager
+async def lifespan(app):
+    init_db()
+    yield
+
+
+app = FastAPI(title="Bsky_FR_elections2027", lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 
@@ -17,11 +28,6 @@ def as_json(value):
     if isinstance(value, str):
         return json.loads(value)
     return value or {}
-
-
-@app.on_event("startup")
-def startup():
-    init_db()
 
 
 @app.get("/")
@@ -32,24 +38,30 @@ def index():
 @app.get("/api/health")
 def health():
     status = {}
+    healthy = True
     try:
         with pg_cursor() as cur:
             cur.execute("SELECT 1")
         status["postgresql"] = "ok"
-    except Exception as exc:
-        status["postgresql"] = str(exc)
+    except Exception:
+        healthy = False
+        status["postgresql"] = "unavailable"
     try:
         redis_client().ping()
         status["redis"] = "ok"
-    except Exception as exc:
-        status["redis"] = str(exc)
+    except Exception:
+        healthy = False
+        status["redis"] = "unavailable"
     try:
         with neo4j_driver() as driver:
             with driver.session() as session:
                 session.run("RETURN 1").single()
         status["neo4j"] = "ok"
-    except Exception as exc:
-        status["neo4j"] = str(exc)
+    except Exception:
+        healthy = False
+        status["neo4j"] = "unavailable"
+    if not healthy:
+        return JSONResponse(status_code=503, content={"status": "unavailable"})
     return status
 
 

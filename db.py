@@ -1,3 +1,4 @@
+import json
 import os
 from contextlib import contextmanager
 
@@ -77,6 +78,11 @@ CREATE TABLE IF NOT EXISTS collection_runs (
     params_key TEXT
 );
 ALTER TABLE collection_runs ADD COLUMN IF NOT EXISTS params_key TEXT;
+ALTER TABLE collection_runs ADD COLUMN IF NOT EXISTS failed_seeds JSONB;
+CREATE TABLE IF NOT EXISTS jetstream_state (
+    id INTEGER PRIMARY KEY,
+    last_time_us BIGINT
+);
 """
 
 
@@ -90,6 +96,25 @@ def pg_cursor():
         with conn.cursor() as cur:
             yield cur
         conn.commit()
+
+
+def get_jetstream_cursor():
+    with pg_cursor() as cur:
+        cur.execute("SELECT last_time_us FROM jetstream_state WHERE id = 1")
+        row = cur.fetchone()
+    return row[0] if row else None
+
+
+def set_jetstream_cursor(cur, time_us):
+    if time_us is None:
+        return
+    cur.execute(
+        """
+        INSERT INTO jetstream_state (id, last_time_us) VALUES (1, %s)
+        ON CONFLICT (id) DO UPDATE SET last_time_us = EXCLUDED.last_time_us
+        """,
+        (time_us,),
+    )
 
 
 def redis_client():
@@ -157,16 +182,17 @@ def completed_run_stats(run_id):
     }
 
 
-def finish_collection_run(run_id, status, stats=None, error=None):
+def finish_collection_run(run_id, status, stats=None, error=None, failed_seeds=None):
     stats = stats or {}
     with pg_connect() as conn:
         with conn.cursor() as cur:
-            if status == "completed":
+            if status in {"completed", "partial"}:
                 cur.execute(
                     """
                     UPDATE collection_runs
                     SET finished_at = now(), status = %s, seeds = %s, nodes = %s,
-                        edges = %s, contents = %s, posts = %s, reposts = %s, comments = %s
+                        edges = %s, contents = %s, posts = %s, reposts = %s, comments = %s,
+                        failed_seeds = %s::jsonb
                     WHERE id = %s
                     """,
                     (
@@ -178,6 +204,7 @@ def finish_collection_run(run_id, status, stats=None, error=None):
                         stats.get("posts"),
                         stats.get("reposts"),
                         stats.get("comments"),
+                        json.dumps(failed_seeds or []),
                         run_id,
                     ),
                 )

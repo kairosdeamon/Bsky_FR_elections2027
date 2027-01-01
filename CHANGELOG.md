@@ -37,4 +37,4 @@ Le qualificateur LLM avec repli lexique (PR #4) et la collecte temps réel Jetst
 - **PR #6** : extension et vérification des seeds.
 - **PR #7** : itération DoD 2 — endpoints timeline/indicateurs, frontend et tests navigateur Playwright.
 - **PR #8** : cache de collecte par paramètres, vue Untrusted profils, Sankey inter-communautés avec curseur de dates, layout adaptatif et centralité eigenvector.
-- **PR #9** : phase 1 de l’audit externe — bloquants F1/S1/Q1/R1/R2 et structure/partage public (licence AGPL-3.0, fichiers communautaires, notice RGPD, documentation alignée).
+- **PR #9** : phase 1 de l’audit externe (bloquants F1/S1/Q1/R1/R2 + structure/partage public) puis **phase 2 system design** — collecte en staging avec bascule courte (API non bloquée), savepoint par seed + assainissement NUL, statut `partial` avec `failed_seeds`, version d’analyse dans la clé de cache, health 503 générique, gzip, lifespan, Jetstream par lots avec curseur persisté et delete/update, tests d’intégration sur services réels, Playwright en CI, dépendances verrouillées. S5 (Neo4j/Redis) reporté pour arbitrage ultérieur.

@@ -15,6 +15,7 @@ from db import (
     init_db,
     latest_collection_run,
     neo4j_driver,
+    pg_connect,
     pg_cursor,
     redis_client,
     start_collection_run,
@@ -49,25 +50,49 @@ def extract_link(record):
     return None
 
 
+def sanitize(value):
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, list):
+        return [sanitize(item) for item in value]
+    if isinstance(value, dict):
+        return {key: sanitize(item) for key, item in value.items()}
+    return value
+
+
+def analysis_fingerprint():
+    digest = hashlib.sha256()
+    for name in ("analysis.py", "sentiment.py"):
+        digest.update(Path(__file__).with_name(name).read_bytes())
+    return digest.hexdigest()
+
+
+def run_status(failed_seeds):
+    return "partial" if failed_seeds else "completed"
+
+
 class BlueskyClient:
-    def __init__(self, cache):
+    def __init__(self, cache, use_cache=True):
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": "Bsky_FR_elections2027/0.1"})
         self.cache = cache
+        self.use_cache = use_cache
 
     def get(self, endpoint, params=None, ttl=300):
         params = params or {}
         raw = json.dumps(params, sort_keys=True).encode()
         key = "cache:" + endpoint + ":" + hashlib.sha256(raw).hexdigest()
-        cached = self.cache.get(key)
-        if cached:
-            return json.loads(cached)
+        if self.use_cache:
+            cached = self.cache.get(key)
+            if cached:
+                return json.loads(cached)
         for attempt in range(3):
             try:
                 response = self.session.get(API_BASE + endpoint, params=params, timeout=30)
                 response.raise_for_status()
-                data = response.json()
-                self.cache.setex(key, ttl, json.dumps(data))
+                data = sanitize(response.json())
+                if self.use_cache:
+                    self.cache.setex(key, ttl, json.dumps(data))
                 time.sleep(0.05)
                 return data
             except requests.RequestException:
@@ -353,55 +378,72 @@ def analyse_and_store(cur, driver, nodes, edges):
             ).consume()
 
 
-def _collect(days=14, max_pages=10, max_threads=20, max_replies=50):
+def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False, run_id=None):
     seeds = json.loads(Path(__file__).with_name("seeds.json").read_text(encoding="utf-8"))
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     cache = redis_client()
-    client = BlueskyClient(cache)
+    client = BlueskyClient(cache, use_cache=not force)
     stats = {"posts": 0, "reposts": 0, "comments": 0, "seeds": 0}
-    with pg_cursor() as cur, neo4j_driver() as driver:
-        cur.execute("TRUNCATE edges, posts, nodes")
-        for seed in seeds:
-            try:
-                collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies, stats)
-                stats["seeds"] += 1
-                print(f"seed ok: {seed['handle']}")
-            except Exception as exc:
-                print(f"seed failed: {seed['handle']}: {exc}")
-        process_sentiment_queue(cur, cache)
-        cur.execute(
-            "SELECT did, handle, display_name, entity_type, party, role, is_seed FROM nodes"
-        )
-        nodes = [
-            {
-                "did": row[0],
-                "handle": row[1],
-                "display_name": row[2],
-                "entity_type": row[3],
-                "party": row[4],
-                "role": row[5],
-                "is_seed": row[6],
-            }
-            for row in cur.fetchall()
-        ]
-        cur.execute("SELECT source_did, target_did, kind, ref_uri FROM edges")
-        edges = [
-            {"source_did": row[0], "target_did": row[1], "kind": row[2], "ref_uri": row[3]}
-            for row in cur.fetchall()
-        ]
-        write_neo4j(driver, nodes, edges)
-        analyse_and_store(cur, driver, nodes, edges)
-        cur.execute("SELECT count(*) FROM nodes")
-        stats["nodes"] = cur.fetchone()[0]
-        cur.execute("SELECT count(*) FROM edges")
-        stats["edges"] = cur.fetchone()[0]
-        cur.execute("SELECT count(*) FROM posts")
-        stats["contents"] = cur.fetchone()[0]
+    failed_seeds = []
+    schema = f"staging_{run_id or 'tmp'}"
+    with pg_connect() as conn, neo4j_driver() as driver:
+        with conn.cursor() as cur:
+            cur.execute(f"CREATE SCHEMA {schema}")
+            for table in ("nodes", "posts", "edges"):
+                cur.execute(f"CREATE TABLE {schema}.{table} (LIKE public.{table} INCLUDING ALL)")
+            cur.execute(f"SET search_path TO {schema}, public")
+            for seed in seeds:
+                try:
+                    with conn.transaction():
+                        collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies, stats)
+                    stats["seeds"] += 1
+                    print(f"seed ok: {seed['handle']}")
+                except Exception as exc:
+                    failed_seeds.append(seed["handle"])
+                    print(f"seed failed: {seed['handle']}: {exc}")
+            process_sentiment_queue(cur, cache)
+            cur.execute(
+                "SELECT did, handle, display_name, entity_type, party, role, is_seed FROM nodes"
+            )
+            nodes = [
+                {
+                    "did": row[0],
+                    "handle": row[1],
+                    "display_name": row[2],
+                    "entity_type": row[3],
+                    "party": row[4],
+                    "role": row[5],
+                    "is_seed": row[6],
+                }
+                for row in cur.fetchall()
+            ]
+            cur.execute("SELECT source_did, target_did, kind, ref_uri FROM edges")
+            edges = [
+                {"source_did": row[0], "target_did": row[1], "kind": row[2], "ref_uri": row[3]}
+                for row in cur.fetchall()
+            ]
+            write_neo4j(driver, nodes, edges)
+            analyse_and_store(cur, driver, nodes, edges)
+            cur.execute("SELECT count(*) FROM nodes")
+            stats["nodes"] = cur.fetchone()[0]
+            cur.execute("SELECT count(*) FROM edges")
+            stats["edges"] = cur.fetchone()[0]
+            cur.execute("SELECT count(*) FROM posts")
+            stats["contents"] = cur.fetchone()[0]
+        conn.commit()
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("TRUNCATE public.edges, public.posts, public.nodes")
+            for table in ("nodes", "posts", "edges"):
+                cur.execute(f"INSERT INTO public.{table} SELECT * FROM {schema}.{table}")
+            cur.execute(f"DROP SCHEMA {schema} CASCADE")
+        conn.commit()
+    stats["failed_seeds"] = failed_seeds
     print(json.dumps(stats, ensure_ascii=False, indent=2))
-    return stats
+    return stats, run_status(failed_seeds)
 
 
-def params_key(days, max_pages, max_threads, max_replies, seeds, window_start=None):
+def params_key(days, max_pages, max_threads, max_replies, seeds, window_start=None, analysis_version=None):
     payload = json.dumps(
         {
             "days": days,
@@ -410,6 +452,7 @@ def params_key(days, max_pages, max_threads, max_replies, seeds, window_start=No
             "max_replies": max_replies,
             "seeds": seeds,
             "window_start": window_start,
+            "analysis_version": analysis_version,
         },
         sort_keys=True,
     )
@@ -428,7 +471,7 @@ def collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False):
     init_db()
     seeds = json.loads(Path(__file__).with_name("seeds.json").read_text(encoding="utf-8"))
     window_start = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
-    key = params_key(days, max_pages, max_threads, max_replies, seeds, window_start)
+    key = params_key(days, max_pages, max_threads, max_replies, seeds, window_start, analysis_fingerprint())
     if not force:
         latest_run = latest_collection_run()
         if cache_reusable(latest_run, key):
@@ -439,11 +482,11 @@ def collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False):
                 return cached
     run_id = start_collection_run(days, key)
     try:
-        stats = _collect(days, max_pages, max_threads, max_replies)
+        stats, status = _collect(days, max_pages, max_threads, max_replies, force=force, run_id=run_id)
     except BaseException as exc:
         finish_collection_run(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
         raise
-    finish_collection_run(run_id, "completed", stats)
+    finish_collection_run(run_id, status, stats, failed_seeds=stats.get("failed_seeds"))
     return stats
 
 

@@ -24,16 +24,16 @@ Les comptes sans compte Bluesky officiel vérifiable, et ceux portant un label d
 Commande : `python collector.py --days 14`. Le déroulé d’un passage :
 
 1. **Initialisation** : schéma PostgreSQL, ping Redis et Neo4j (`init_db`) ; ouverture d’un run `collection_runs` (`started_at`, `days`, `status = running`) ;
-2. **Reset du corpus** : `TRUNCATE edges, posts, nodes` — chaque passage reconstruit le corpus sur la fenêtre ;
-3. **Pour chaque seed**, dans l’ordre de `seeds.json` :
+2. **Staging** : création d’un schéma `staging_<run_id>` avec des tables `LIKE public.*` et `search_path` pointé dessus — les tables publiques ne sont pas verrouillées pendant les appels réseau ;
+3. **Pour chaque seed**, dans l’ordre de `seeds.json`, dans une **savepoint** (`conn.transaction()`) : un échec annule seulement ce seed et est journalisé (`failed_seeds`) ;
    - résolution du profil (`getProfile`) et upsert du nœud ;
    - lecture des **100 premiers follows** et création des liens `follow` ;
-   - parcours paginé de l’`author feed` (curseur), jusqu’à `--max-pages` pages ou jusqu’à la borne `--days` ; upsert des posts, arêtes `repost` et `reply`, compteurs `posts` / `reposts` / `comments` ;
-   - pour `--max-threads` posts originaux, lecture du thread (profondeur 1) et upsert de `--max-replies` réponses maximum ;
-   - **un échec de seed est journalisé et n’arrête pas le passage** ;
+   - parcours paginé de l’`author feed` (curseur), jusqu’à `--max-pages` pages ou jusqu’à la borne `--days` ; upsert des posts, arêtes `repost` et `reply`, compteurs `posts` / `reposts` / `comments` (les caractères NUL sont assainis) ;
+   - pour `--max-threads` posts originaux, lecture du thread (profondeur 1) et upsert de `--max-replies` réponses maximum, avec upsert des auteurs ;
 4. **Qualification du sentiment** de tous les posts sans score (`process_sentiment_queue`, voir [Analyse & enrichissement](analyse-et-enrichissement.md)) ;
-5. **Analyse du graphe** : communautés, métriques, positions 3D, écriture PostgreSQL et refresh Neo4j ;
-6. **Clôture du run** : `collection_runs` passe à `completed` avec les volumes (seeds, nœuds, arêtes, contenus, posts, reposts, commentaires), ou à `failed` avec l’erreur.
+5. **Analyse du graphe** : communautés, métriques, positions 3D, écriture PostgreSQL (staging) et refresh Neo4j ;
+6. **Bascule courte** : `TRUNCATE` des tables publiques + `INSERT … SELECT` depuis le staging + `DROP SCHEMA`, dans une transaction brève ;
+7. **Clôture du run** : `collection_runs` passe à `completed`, ou à **`partial`** si des seeds ont échoué (avec `failed_seeds`), ou à `failed` avec l’erreur. Seuls les runs `completed` sont réutilisables par le cache.
 
 ---
 
@@ -43,9 +43,10 @@ Commande : `python jetstream.py --seconds 60`. Le déroulé :
 
 1. **Résolution des seeds** : chaque handle de `seeds.json` est résolue en DID via `getProfile` (les échecs sont journalisés) ; les profils sont upsertés comme dans la collecte par lots ;
 2. **Subscription Jetstream** avec `wantedCollections=app.bsky.feed.post` et un paramètre `wantedDids` par seed : le filtrage est fait **côté serveur**, le flux ne transporte que les contenus utiles ;
-3. **Pour chaque message** `kind = commit`, `operation = create` : conversion en post (`at://{repo}/app.bsky.feed.post/{rkey}`, `indexedAt` déduit de `time_us`), upsert, arête `reply` si le record porte un parent, handle résolu depuis la table `nodes` ;
-4. **Reprise sur coupure** : en cas d’erreur WebSocket ou réseau, reconnexion avec le **curseur `time_us`** du dernier message lu, après 2 s d’attente — aucun post lu n’est perdu, aucun n’est compté deux fois (upsert) ;
-5. **Clôture** : à l’échéance `--seconds`, le run `collection_runs` est clôturé `completed` avec les compteurs `posts` et `comments` ; en cas d’interruption (`KeyboardInterrupt`) ou d’erreur, il est marqué `failed` avec le type et le message de l’erreur.
+3. **Pour chaque message** `kind = commit` : conversion en post (`at://{repo}/app.bsky.feed.post/{rkey}`, `indexedAt` déduit de `time_us`), upsert pour `create`/`update`, **suppression** du post et de ses arêtes pour `delete`, arête `reply` si le record porte un parent, handle résolu depuis la table `nodes` ; les caractères NUL sont assainis ;
+4. **Reprise sur coupure** : en cas d’erreur WebSocket ou réseau, reconnexion avec le **curseur `time_us`** du dernier message lu, **persisté dans la table `jetstream_state`** et relu au démarrage — aucun post lu n’est perdu, aucun n’est compté deux fois (upsert) ;
+5. **Commits par lots** : les écritures sont commitées par paquets (tous les 100 posts, à chaque reconnexion et en fin de flux) pour rendre les données visibles et limiter la perte en cas de crash ;
+6. **Clôture** : à l’échéance `--seconds`, qualification du sentiment et analyse du graphe (PostgreSQL + Neo4j) puis clôture du run `completed`, ou `partial` si des seeds ont échoué ; en cas d’interruption (`KeyboardInterrupt`) ou d’erreur, le run est marqué `failed` avec le type et le message de l’erreur.
 
 ---
 
@@ -70,5 +71,8 @@ Commande : `python jetstream.py --seconds 60`. Le déroulé :
 | `status` | `running`, `completed` ou `failed` |
 | `seeds`, `nodes`, `edges`, `contents`, `posts`, `reposts`, `comments` | volumes constatés |
 | `error` | message d’erreur en cas d’échec |
+| `failed_seeds` | seeds en échec (run `partial`) |
+
+La table `jetstream_state` persiste le curseur `time_us` de la collecte temps réel.
 
 Voir le détail des tables dans le schéma de `db.py`.

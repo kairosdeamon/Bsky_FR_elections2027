@@ -36,9 +36,16 @@ def test_post_from_message_commit():
 
 def test_post_from_message_ignores_other_messages():
     assert post_from_message(make_message(kind="identity")) is None
-    assert post_from_message(make_message(operation="delete")) is None
     assert post_from_message(make_message(collection="app.bsky.feed.repost")) is None
     assert post_from_message({"kind": "commit", "commit": {}}) is None
+
+
+def test_post_from_message_delete_and_update():
+    deleted = post_from_message(make_message(operation="delete"))
+    assert deleted == {"uri": "at://did:plc:alice/app.bsky.feed.post/3lxyz", "deleted": True}
+    updated = post_from_message(make_message(operation="update"))
+    assert updated["uri"] == "at://did:plc:alice/app.bsky.feed.post/3lxyz"
+    assert "deleted" not in updated
 
 
 def test_reply_edge():
@@ -83,9 +90,19 @@ def test_store_message_post_and_comment():
     assert edge[1][:3] == ("did:plc:alice", "did:plc:bob", "reply")
 
 
+def test_store_message_delete():
+    cur = FakeCursor()
+    stats = {"posts": 0, "comments": 0}
+    assert store_message(cur, make_message(operation="delete"), stats)
+    queries = [call[0] for call in cur.calls]
+    assert any("DELETE FROM edges" in query for query in queries)
+    assert any("DELETE FROM posts" in query for query in queries)
+    assert stats == {"posts": 0, "comments": 0}
+
+
 def test_store_message_ignores_non_post():
     cur = FakeCursor()
     stats = {"posts": 0, "comments": 0}
-    assert not store_message(cur, make_message(operation="delete"), stats)
+    assert not store_message(cur, make_message(kind="identity"), stats)
     assert cur.calls == []
     assert stats == {"posts": 0, "comments": 0}

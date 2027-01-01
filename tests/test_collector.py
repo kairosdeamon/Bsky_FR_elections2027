@@ -1,7 +1,14 @@
 from datetime import datetime, timedelta, timezone
 
 import collector
-from collector import cache_reusable, collect_seed, params_key
+from collector import (
+    BlueskyClient,
+    cache_reusable,
+    collect_seed,
+    params_key,
+    run_status,
+    sanitize,
+)
 
 
 def test_params_key_stable_and_sensitive():
@@ -25,7 +32,23 @@ def test_cache_reusable_only_for_latest_completed_same_key():
     assert not cache_reusable({"id": 2, "status": "completed", "params_key": "autre"}, key)
     assert not cache_reusable({"id": 3, "status": "failed", "params_key": key}, key)
     assert not cache_reusable({"id": 4, "status": "running", "params_key": key}, key)
+    assert not cache_reusable({"id": 5, "status": "partial", "params_key": key}, key)
     assert not cache_reusable(None, key)
+
+
+def test_params_key_includes_analysis_version():
+    seeds = [{"handle": "a.bsky.social"}]
+    assert params_key(14, 10, 20, 50, seeds, None, "v1") != params_key(14, 10, 20, 50, seeds, None, "v2")
+
+
+def test_run_status():
+    assert run_status([]) == "completed"
+    assert run_status(["seed.a"]) == "partial"
+
+
+def test_sanitize_removes_nul():
+    assert sanitize("a\x00b") == "ab"
+    assert sanitize({"text": "a\x00b", "nested": ["x\x00"]}) == {"text": "ab", "nested": ["x"]}
 
 
 def _post(did, handle, uri, parent_uri=None, repost=False):
@@ -91,3 +114,39 @@ def test_collect_seed_upserts_interaction_authors(monkeypatch):
     for source, target, _kind in edges:
         assert source in nodes or source in cur.placeholder_nodes
         assert target in nodes or target in cur.placeholder_nodes
+
+
+def test_bluesky_client_force_bypasses_cache(monkeypatch):
+    import collector
+
+    class FakeCache:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, key):
+            self.calls.append(key)
+            return None
+
+        def setex(self, key, ttl, value):
+            self.calls.append(key)
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"text": "a\x00b"}
+
+    class FakeSession:
+        def __init__(self):
+            self.headers = {}
+
+        def get(self, *args, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr(collector.time, "sleep", lambda *args: None)
+    cache = FakeCache()
+    client = BlueskyClient(cache, use_cache=False)
+    client.session = FakeSession()
+    assert client.get("endpoint") == {"text": "ab"}
+    assert cache.calls == []

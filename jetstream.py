@@ -10,16 +10,24 @@ import websockets
 
 from collector import (
     BlueskyClient,
+    analyse_and_store,
     did_from_uri,
+    process_sentiment_queue,
+    run_status,
+    sanitize,
     upsert_edge,
     upsert_node,
     upsert_post,
+    write_neo4j,
 )
 from db import (
     finish_collection_run,
+    get_jetstream_cursor,
     init_db,
-    pg_cursor,
+    neo4j_driver,
+    pg_connect,
     redis_client,
+    set_jetstream_cursor,
     start_collection_run,
 )
 
@@ -40,19 +48,25 @@ def post_from_message(message):
     if message.get("kind") != "commit":
         return None
     commit = message.get("commit") or {}
-    if commit.get("operation") != "create" or commit.get("collection") != POST_COLLECTION:
+    if commit.get("collection") != POST_COLLECTION:
         return None
     repo = commit.get("repo") or message.get("did")
     rkey = commit.get("rkey")
     if not repo or not rkey:
+        return None
+    uri = f"at://{repo}/{POST_COLLECTION}/{rkey}"
+    operation = commit.get("operation")
+    if operation == "delete":
+        return {"uri": uri, "deleted": True}
+    if operation not in {"create", "update"}:
         return None
     time_us = message.get("time_us")
     indexed_at = None
     if time_us:
         indexed_at = datetime.fromtimestamp(time_us / 1_000_000, tz=timezone.utc).isoformat()
     return {
-        "uri": f"at://{repo}/{POST_COLLECTION}/{rkey}",
-        "record": commit.get("record") or {},
+        "uri": uri,
+        "record": sanitize(commit.get("record") or {}),
         "author": {"did": repo},
         "indexedAt": indexed_at,
     }
@@ -73,6 +87,10 @@ def store_message(cur, message, stats, handle_lookup=None):
     post = post_from_message(message)
     if not post:
         return False
+    if post.get("deleted"):
+        cur.execute("DELETE FROM edges WHERE ref_uri = %s", (post["uri"],))
+        cur.execute("DELETE FROM posts WHERE uri = %s", (post["uri"],))
+        return True
     if handle_lookup:
         handle = handle_lookup(post["author"]["did"])
         if handle:
@@ -87,8 +105,10 @@ def store_message(cur, message, stats, handle_lookup=None):
     return True
 
 
-async def consume(wanted_dids, cur, stats, max_seconds, handle_lookup=None, cursor=None):
+async def consume(wanted_dids, conn, stats, max_seconds, handle_lookup=None, cursor=None):
     deadline = time.monotonic() + max_seconds
+    cur = conn.cursor()
+    pending = 0
     while time.monotonic() < deadline:
         url = subscribe_url(wanted_dids, cursor)
         try:
@@ -96,17 +116,27 @@ async def consume(wanted_dids, cur, stats, max_seconds, handle_lookup=None, curs
                 while True:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
+                        conn.commit()
                         return cursor
                     try:
                         raw = await asyncio.wait_for(ws.recv(), timeout=remaining)
                     except asyncio.TimeoutError:
+                        conn.commit()
                         return cursor
                     message = json.loads(raw)
                     cursor = message.get("time_us") or cursor
-                    store_message(cur, message, stats, handle_lookup)
+                    set_jetstream_cursor(cur, cursor)
+                    if store_message(cur, message, stats, handle_lookup):
+                        pending += 1
+                        if pending >= 100:
+                            conn.commit()
+                            pending = 0
         except (websockets.WebSocketException, OSError) as exc:
+            conn.commit()
+            pending = 0
             print(f"jetstream disconnected: {exc}; reconnecting")
             await asyncio.sleep(2)
+    conn.commit()
     return cursor
 
 
@@ -120,7 +150,9 @@ def main():
     cache = redis_client()
     client = BlueskyClient(cache)
     stats = {"posts": 0, "comments": 0}
-    with pg_cursor() as cur:
+    failed_seeds = []
+    with pg_connect() as conn:
+        cur = conn.cursor()
         dids = []
         for seed in seeds:
             try:
@@ -128,9 +160,11 @@ def main():
                 dids.append(upsert_node(cur, profile, seed))
                 print(f"seed ok: {seed['handle']}")
             except Exception as exc:
+                failed_seeds.append(seed["handle"])
                 print(f"seed failed: {seed['handle']}: {exc}")
         if not dids:
             raise SystemExit("no seed resolved")
+        conn.commit()
 
         def handle_lookup(did):
             cur.execute("SELECT handle FROM nodes WHERE did = %s", (did,))
@@ -138,12 +172,47 @@ def main():
             return row[0] if row else None
 
         run_id = start_collection_run(days=None)
+        cursor = get_jetstream_cursor()
         try:
-            asyncio.run(consume(dids, cur, stats, args.seconds, handle_lookup))
+            asyncio.run(consume(dids, conn, stats, args.seconds, handle_lookup, cursor=cursor))
         except BaseException as exc:
             finish_collection_run(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
             raise
-        finish_collection_run(run_id, "completed", stats)
+        conn.commit()
+        process_sentiment_queue(cur, cache)
+        cur.execute(
+            "SELECT did, handle, display_name, entity_type, party, role, is_seed FROM nodes"
+        )
+        nodes = [
+            {
+                "did": row[0],
+                "handle": row[1],
+                "display_name": row[2],
+                "entity_type": row[3],
+                "party": row[4],
+                "role": row[5],
+                "is_seed": row[6],
+            }
+            for row in cur.fetchall()
+        ]
+        cur.execute("SELECT source_did, target_did, kind, ref_uri FROM edges")
+        edges = [
+            {"source_did": row[0], "target_did": row[1], "kind": row[2], "ref_uri": row[3]}
+            for row in cur.fetchall()
+        ]
+        with neo4j_driver() as driver:
+            write_neo4j(driver, nodes, edges)
+            analyse_and_store(cur, driver, nodes, edges)
+        cur.execute("SELECT count(*) FROM nodes")
+        stats["nodes"] = cur.fetchone()[0]
+        cur.execute("SELECT count(*) FROM edges")
+        stats["edges"] = cur.fetchone()[0]
+        cur.execute("SELECT count(*) FROM posts")
+        stats["contents"] = cur.fetchone()[0]
+        conn.commit()
+        status = run_status(failed_seeds)
+        stats["failed_seeds"] = failed_seeds
+        finish_collection_run(run_id, status, stats, failed_seeds=failed_seeds)
     print(json.dumps(stats, ensure_ascii=False, indent=2))
 
 
