@@ -125,37 +125,85 @@ def indicators():
 
 
 @app.get("/api/sankey")
-def sankey():
+def sankey(from_date: str | None = None, to_date: str | None = None):
+    date_filter = ""
+    params: list = []
+    if from_date:
+        date_filter += " AND p.created_at::date >= %s"
+        params.append(from_date)
+    if to_date:
+        date_filter += " AND p.created_at::date <= %s"
+        params.append(to_date)
     with pg_cursor() as cur:
+        cur.execute("SELECT min(created_at)::date, max(created_at)::date FROM posts")
+        range_row = cur.fetchone()
+        cur.execute("SELECT DISTINCT community FROM nodes WHERE role = 'candidat' AND community IS NOT NULL")
+        candidate_communities = {row[0] for row in cur.fetchall()}
         cur.execute(
-            """
-            SELECT n.community, p.kind, count(*)
-            FROM posts p JOIN nodes n ON n.did = p.did
-            WHERE n.community IS NOT NULL
-            GROUP BY n.community, p.kind
-            """
+            f"""
+            SELECT na.community, nb.community, p.parent_uri, count(*)
+            FROM edges e
+            JOIN nodes na ON na.did = e.target_did
+            JOIN nodes nb ON nb.did = e.source_did
+            JOIN posts p ON p.uri = e.ref_uri
+            WHERE e.kind = 'reply' AND na.community IS NOT NULL AND nb.community IS NOT NULL
+            {date_filter}
+            GROUP BY na.community, nb.community, p.parent_uri
+            """,
+            params,
         )
-        post_rows = cur.fetchall()
+        comment_rows = cur.fetchall()
         cur.execute(
-            """
-            SELECT n.community, count(*)
-            FROM edges e JOIN nodes n ON n.did = e.source_did
-            WHERE e.kind = 'repost' AND n.community IS NOT NULL
-            GROUP BY n.community
-            """
+            f"""
+            SELECT na.community, nb.community, e.ref_uri, count(*)
+            FROM edges e
+            JOIN nodes na ON na.did = e.target_did
+            JOIN nodes nb ON nb.did = e.source_did
+            JOIN posts p ON p.uri = e.ref_uri
+            WHERE e.kind = 'repost' AND na.community IS NOT NULL AND nb.community IS NOT NULL
+            {date_filter}
+            GROUP BY na.community, nb.community, e.ref_uri
+            """,
+            params,
         )
         repost_rows = cur.fetchall()
-    communities = sorted({row[0] for row in post_rows} | {row[0] for row in repost_rows})
+    flows: dict = {}
+    for source, target, post_uri, count in comment_rows:
+        flow = flows.setdefault((source, target), {"posts": set(), "comments": 0, "reposts": 0})
+        flow["posts"].add(post_uri)
+        flow["comments"] += count
+    for source, target, post_uri, count in repost_rows:
+        flow = flows.setdefault((source, target), {"posts": set(), "comments": 0, "reposts": 0})
+        flow["posts"].add(post_uri)
+        flow["reposts"] += count
+    flows = {key: value for key, value in flows.items() if key[0] != key[1]}
+    if candidate_communities:
+        flows = {
+            key: value
+            for key, value in flows.items()
+            if key[0] in candidate_communities or key[1] in candidate_communities
+        }
+    communities = sorted({community for flow in flows for community in flow})
     index = {community: position for position, community in enumerate(communities)}
-    labels = [f"Communauté {community}" for community in communities] + ["Posts", "Commentaires", "Reposts"]
+    labels = [f"Communauté {community}" for community in communities]
     links = []
-    for community, kind, count in post_rows:
-        target = {"post": len(communities), "comment": len(communities) + 1}.get(kind)
-        if target is not None:
-            links.append({"source": index[community], "target": target, "value": count})
-    for community, count in repost_rows:
-        links.append({"source": index[community], "target": len(communities) + 2, "value": count})
-    return {"labels": labels, "links": links}
+    for (source, target), flow in sorted(flows.items()):
+        links.append(
+            {
+                "source": index[source],
+                "target": index[target],
+                "value": len(flow["posts"]) + flow["comments"] + flow["reposts"],
+                "posts": len(flow["posts"]),
+                "comments": flow["comments"],
+                "reposts": flow["reposts"],
+            }
+        )
+    return {
+        "range": {"min": str(range_row[0]), "max": str(range_row[1])} if range_row[0] else None,
+        "candidates": [index[community] for community in candidate_communities if community in index],
+        "labels": labels,
+        "links": links,
+    }
 
 
 @app.get("/api/nodes/{did}")

@@ -12,6 +12,7 @@ from analysis import build_graph, community_metrics, layout_graph
 from db import (
     finish_collection_run,
     init_db,
+    latest_completed_run,
     neo4j_driver,
     pg_cursor,
     redis_client,
@@ -340,7 +341,6 @@ def analyse_and_store(cur, driver, nodes, edges):
 
 
 def _collect(days=14, max_pages=10, max_threads=20, max_replies=50):
-    init_db()
     seeds = json.loads(Path(__file__).with_name("seeds.json").read_text(encoding="utf-8"))
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     cache = redis_client()
@@ -388,8 +388,31 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50):
     return stats
 
 
-def collect(days=14, max_pages=10, max_threads=20, max_replies=50):
-    run_id = start_collection_run(days)
+def params_key(days, max_pages, max_threads, max_replies, seeds):
+    payload = json.dumps(
+        {
+            "days": days,
+            "max_pages": max_pages,
+            "max_threads": max_threads,
+            "max_replies": max_replies,
+            "seeds": seeds,
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False):
+    init_db()
+    seeds = json.loads(Path(__file__).with_name("seeds.json").read_text(encoding="utf-8"))
+    key = params_key(days, max_pages, max_threads, max_replies, seeds)
+    if not force:
+        cached = latest_completed_run(key)
+        if cached is not None:
+            print(f"Collecte identique déjà en base (run {cached['id']}) ; utiliser --force pour recollecter.")
+            print(json.dumps(cached, ensure_ascii=False, indent=2))
+            return cached
+    run_id = start_collection_run(days, key)
     try:
         stats = _collect(days, max_pages, max_threads, max_replies)
     except Exception as exc:
@@ -405,8 +428,9 @@ def main():
     parser.add_argument("--max-pages", type=int, default=10)
     parser.add_argument("--max-threads", type=int, default=20)
     parser.add_argument("--max-replies", type=int, default=50)
+    parser.add_argument("--force", action="store_true", help="force une nouvelle collecte même si les paramètres sont identiques")
     args = parser.parse_args()
-    collect(args.days, args.max_pages, args.max_threads, args.max_replies)
+    collect(args.days, args.max_pages, args.max_threads, args.max_replies, force=args.force)
 
 
 if __name__ == "__main__":

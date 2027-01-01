@@ -75,7 +75,7 @@ flowchart TD
 Les comptes portant un label Bluesky `impersonation` ou se déclarant non officiels ne sont **pas exclus** : ils sont conservés dans `seeds.json` avec `role = impersonator` ou `non_official`, afin de **documenter les usurpations plutôt que de les masquer**.
 
 - **Encodage visuel** : croix rouge = `impersonator` (label Bluesky), losange orange = `non_official` (compte officieux, parodique ou non identifiable). Plotly 3D ne supportant pas de tétraèdre natif, la croix et le losange sont les formes distinctes retenues ;
-- **Vue dédiée** : le bouton **Untrusted profils** de l’en-tête du frontend (`/`) isole ces nœuds et leurs arêtes ; le **Graphe complet** n’affiche que les profils de confiance. Un lien vers la présente page est disponible dans le même en-tête, et chaque fiche nœud porte un badge d’alerte ;
+- **Vue dédiée** : le bouton **Untrusted profils** de l’en-tête du frontend (`/`) affiche le graphe complet avec ces nœuds marqués (croix/losange) ; le **Graphe complet** n’affiche que les profils de confiance. Un lien vers la présente page est disponible dans le même en-tête, et chaque fiche nœud porte un badge d’alerte ;
 - **LinkedIn** : les profils professionnels publics des représentants seeds sont linked depuis la fiche nœud lorsqu’ils ont été trouvés (recherche web du 2026-12-31, 11 comptes) ; non trouvés pour Fabien Roussel et Nathalie Arthaud. Ces liens sont des sources de recoupement, pas une vérification d’identité ;
 - **Méthodologie ISC-PIF** : OpenPortability (dépôt archivé, devenu GPS.social sur GitLab IN2P3) ne documente pas de traitement spécifique des impostures dans son code archivé ; le marquage s’appuie sur les **labels Bluesky** et sur les principes de **traçabilité** de CLAIR.vote.
 

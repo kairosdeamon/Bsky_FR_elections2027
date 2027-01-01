@@ -11,7 +11,7 @@ Code : `analysis.py` (`build_graph`, `community_metrics`, `layout_graph`).
 - **Nœuds** : les comptes (`nodes.did`) ;
 - **Arêtes** : `follow`, `reply`, `repost`, avec un **poids de 2** pour `reply` et `repost`, 1 pour `follow` ;
 - **Communautés** : détection **Louvain** (`networkx`, `seed = 42`, pondérée par le poids des arêtes) ;
-- **Positions 3D** : layout **spring** en dimension 3 (`seed = 42`), stocké dans `nodes.x/y/z`.
+- **Positions 3D** : layout **spring** en dimension 3 (`seed = 42`), stocké dans `nodes.x/y/z`, avec **écartement dynamiquement adapté au nombre de nœuds** : les coordonnées sont multipliées par `max(1, (N/100)^(1/3))` pour maintenir une densité lisible quand le graphe grossit ; la **caméra du frontend s’auto-ajuste** à l’étendue du graphe pour garder l’ensemble visible.
 
 ---
 
@@ -21,6 +21,7 @@ Code : `analysis.py` (`build_graph`, `community_metrics`, `layout_graph`).
 | :--- | :--- | :--- |
 | `degree`, `weighted_degree` | nombre d’interactions, pondérées | descriptif |
 | `centrality` | centralité de degré NetworkX | descriptif |
+| `eigenvector_centrality` | centralité eigenvector (numpy, repli PageRank) | sert de **taille des marqueurs** (fonction monotone normalisée), comme le PageRank dans [Gaumont et al. (2018)](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0201879) |
 | `loyalty` (fidélité) | part d’interactions `reply`/`repost` **internes** à la communauté | **proxy** |
 | `interference` (interférence) | part d’interactions `reply`/`repost` **externes** à la communauté | **proxy** |
 | `internal_interactions`, `external_interactions` | compteurs bruts | descriptif |
@@ -66,8 +67,8 @@ Le **lexique** (`sentiment_fr`) compte les occurrences de mots positifs et néga
 | :--- | :--- |
 | `GET /api/health` | état PostgreSQL, Redis, Neo4j |
 | `GET /api/graph` | nœuds (communauté, position 3D, métriques) et arêtes |
-| `GET /api/sankey` | fluxes communities → posts/commentaires/reposts (volumes sur toute la période collectée), pour la vue Timeline en Sankey |
+| `GET /api/sankey` | flux **entre communautés** (réplies/reposts) centrés sur les communautés de candidats, valeur cumulée posts+commentaires+reposts avec détail par type, filtre de période `from`/`to` ; pour la vue Timeline en Sankey |
 | `GET /api/indicators` | indicateurs agrégés (nœuds, seeds, communautés, interactions, sentiment, comptes marqués) |
 | `GET /api/nodes/{did}` | fiche du compte, activité, sentiment agrégé, **posts et commentaires en texte intégral** avec score, label et source |
 
-Frontend (`static/index.html`, Plotly 2.35.2 **servi localement**) : graphe 3D explorable (rotation, zoom), **clic sur un nœud** ouvrant le panneau de détail avec sentiment, influence et listes de contenus.
+Frontend (`static/index.html`, Plotly 2.35.2 **servi localement**) : graphe 3D explorable (rotation, zoom), **clic sur un nœud** ouvrant le panneau de détail avec sentiment, influence et listes de contenus. La **taille des marqueurs** est une fonction monotone de la centralité eigenvector normalisée au graphe, et la **caméra s’adapte automatiquement** à l’étendue des positions pour rester lisible quel que soit le nombre de nœuds.

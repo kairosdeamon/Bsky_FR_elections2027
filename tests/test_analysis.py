@@ -1,4 +1,6 @@
-from analysis import build_graph, community_metrics, sentiment_fr
+import networkx as nx
+
+from analysis import build_graph, community_metrics, layout_graph, sentiment_fr
 
 
 def test_sentiment_fr():
@@ -27,3 +29,19 @@ def test_community_metrics():
     assert metrics["a"]["interference"] == round(1 / 3, 4)
     assert metrics["c"]["internal_interactions"] == 0
     assert metrics["c"]["external_interactions"] == 1
+    assert metrics["a"]["eigenvector_centrality"] > 0
+
+
+def test_layout_graph_dynamic_spacing():
+    def weighted(graph):
+        for source, target in graph.edges:
+            graph[source][target]["weight"] = 1
+        return graph
+
+    def extent(graph):
+        positions = layout_graph(graph)
+        return max(max(abs(coordinate) for coordinate in position) for position in positions.values())
+
+    small = weighted(nx.gnm_random_graph(50, 120, seed=1))
+    large = weighted(nx.gnm_random_graph(500, 2000, seed=1))
+    assert extent(large) > extent(small)
