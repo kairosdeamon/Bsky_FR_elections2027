@@ -218,6 +218,16 @@ def sankey(
             params,
         )
         repost_rows = cur.fetchall()
+        cur.execute(
+            """
+            SELECT community, handle FROM nodes
+            WHERE community IS NOT NULL AND is_seed AND handle IS NOT NULL
+            ORDER BY community, COALESCE((metrics->>'weighted_degree')::float, 0) DESC, handle
+            """
+        )
+        main_seeds = {}
+        for community, handle in cur.fetchall():
+            main_seeds.setdefault(community, handle)
     flows: dict = {}
     for source, target, post_uri, count in comment_rows:
         flow = flows.setdefault((source, target), {"posts": set(), "comments": 0, "reposts": 0})
@@ -236,25 +246,88 @@ def sankey(
         }
     communities = sorted({community for flow in flows for community in flow})
     index = {community: position for position, community in enumerate(communities)}
-    labels = [f"Communauté {community}" for community in communities]
+    labels = [main_seeds.get(community) or f"Communauté {community}" for community in communities]
     links = []
     for (source, target), flow in sorted(flows.items()):
         links.append(
             {
                 "source": index[source],
                 "target": index[target],
-                "value": len(flow["posts"]) + flow["comments"] + flow["reposts"],
+                "value": flow["comments"] + flow["reposts"],
                 "posts": len(flow["posts"]),
                 "comments": flow["comments"],
                 "reposts": flow["reposts"],
             }
         )
+    matrix_values = [[0] * len(communities) for _ in communities]
+    for (source, target), flow in flows.items():
+        matrix_values[index[source]][index[target]] += flow["comments"] + flow["reposts"]
     return {
         "range": {"min": str(range_row[0]), "max": str(range_row[1])} if range_row[0] else None,
         "candidates": [index[community] for community in candidate_communities if community in index],
         "labels": labels,
         "links": links,
+        "matrix": {"labels": labels, "values": matrix_values},
     }
+
+
+@app.get("/api/timeline")
+def timeline():
+    with pg_cursor() as cur:
+        cur.execute(
+            """
+            SELECT p.created_at::date AS day, n.community, p.kind, count(*)
+            FROM posts p JOIN nodes n ON n.did = p.did
+            WHERE n.community IS NOT NULL
+            GROUP BY day, n.community, p.kind
+            """
+        )
+        content_rows = cur.fetchall()
+        cur.execute(
+            """
+            SELECT e.occurred_at::date AS day, n.community, count(*)
+            FROM edges e JOIN nodes n ON n.did = e.source_did
+            WHERE e.kind = 'repost' AND n.community IS NOT NULL AND e.occurred_at IS NOT NULL
+            GROUP BY day, n.community
+            """
+        )
+        repost_rows = cur.fetchall()
+        cur.execute(
+            """
+            SELECT community, handle FROM nodes
+            WHERE community IS NOT NULL AND is_seed AND handle IS NOT NULL
+            ORDER BY community, COALESCE((metrics->>'weighted_degree')::float, 0) DESC, handle
+            """
+        )
+        main_seeds = {}
+        for community, handle in cur.fetchall():
+            main_seeds.setdefault(community, handle)
+    days = sorted({row[0] for row in content_rows} | {row[0] for row in repost_rows})
+    communities = sorted({row[1] for row in content_rows} | {row[1] for row in repost_rows})
+    data: dict = {}
+    for day, community, kind, count in content_rows:
+        entry = data.setdefault((community, day), {"post": 0, "comment": 0, "repost": 0})
+        entry["post" if kind == "post" else "comment"] += count
+    for day, community, count in repost_rows:
+        entry = data.setdefault((community, day), {"post": 0, "comment": 0, "repost": 0})
+        entry["repost"] += count
+    series = []
+    for community in communities:
+        values = []
+        details = []
+        for day in days:
+            entry = data.get((community, day), {"post": 0, "comment": 0, "repost": 0})
+            values.append(entry["post"] + entry["comment"] + entry["repost"])
+            details.append(entry)
+        series.append(
+            {
+                "community": community,
+                "label": main_seeds.get(community) or f"Communauté {community}",
+                "values": values,
+                "details": details,
+            }
+        )
+    return {"dates": [str(day) for day in days], "series": series}
 
 
 @app.get("/api/nodes/{did}")

@@ -22,9 +22,14 @@
     #graph-search { background: #14171d; color: #e7e9ee; border: 1px solid #3a4150; border-radius: 6px; padding: 4px 8px; font-size: 13px; min-width: 220px; }
     #community-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #9aa3b2; padding: 2px 0 6px; }
     #community-legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
-    #timeline { position: relative; }
+    #timeline { position: relative; overflow-y: auto; }
     #sankey-controls { padding: 8px 0; display: flex; gap: 16px; font-size: 13px; }
-    #sankey-chart { height: calc(100% - 40px); min-height: 450px; }
+    #timeline-chart { height: 320px; min-height: 280px; }
+    #sankey-chart { height: 420px; min-height: 380px; }
+    #community-matrix { padding: 8px 0 16px; overflow-x: auto; }
+    #community-matrix table { font-size: 12px; width: auto; }
+    #community-matrix th, #community-matrix td { padding: 4px 8px; border: 1px solid #272b33; text-align: right; }
+    #community-matrix th:first-child { text-align: left; }
     #sankey-tooltip { position: absolute; top: 48px; right: 16px; background: #14171d; border: 1px solid #272b33; border-radius: 6px; padding: 8px 12px; font-size: 13px; z-index: 10; }
     #sankey-tooltip .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
     #indicators { padding: 16px; overflow-y: auto; height: 100%; }
@@ -74,7 +79,12 @@
           <label>Du <input type="date" id="sankey-from"></label>
           <label>Au <input type="date" id="sankey-to"></label>
         </div>
+        <h3 class="muted">Série temporelle — contenus par communauté (posts + commentaires + reposts)</h3>
+        <div id="timeline-chart"></div>
+        <h3 class="muted">Flux entre communautés — sens : communauté d’origine → communauté qui réagit ; valeur = commentaires + reposts (posts distincts en information secondaire)</h3>
         <div id="sankey-chart"></div>
+        <h3 class="muted">Matrice communauté × communauté — lignes = origines, colonnes = réagissantes (commentaires + reposts)</h3>
+        <div id="community-matrix"></div>
         <div id="sankey-tooltip" style="display: none"></div>
       </div>
       <div id="indicators" style="display: none"></div>
@@ -325,7 +335,8 @@
       if (currentView === 'full' || currentView === 'untrusted') renderGraph(currentView);
     }
 
-    let sankeyData = { range: null, candidates: [], labels: [], links: [] };
+    let sankeyData = { range: null, candidates: [], labels: [], links: [], matrix: null };
+    let timelineData = { dates: [], series: [] };
     let indicatorsData = {};
 
     function setView(view) {
@@ -338,7 +349,11 @@
         document.getElementById(`view-${name}`).classList.toggle('active', name === view);
       });
       if (isGraph) renderGraph(view);
-      if (view === 'timeline') renderSankey();
+      if (view === 'timeline') {
+        renderSankey();
+        renderTimeline();
+        renderCommunityMatrix();
+      }
       if (view === 'indicators') renderIndicators();
     }
 
@@ -349,7 +364,7 @@
         orientation: 'h',
         node: {
           label: sankeyData.labels,
-          pad: 15,
+          pad: 24,
           thickness: 20,
           color: sankeyData.labels.map((label, index) => candidates.has(index) ? '#f59e0b' : '#7db7ff'),
         },
@@ -362,8 +377,51 @@
       }], {
         margin: { l: 0, r: 0, b: 0, t: 0 },
         paper_bgcolor: '#0f1115', plot_bgcolor: '#0f1115',
-        font: { color: '#e7e9ee' },
+        font: { color: '#e7e9ee', size: 12 },
       }, { responsive: true, displaylogo: false }).then(bindSankeyTooltip);
+    }
+
+    function renderTimeline() {
+      const traces = (timelineData.series || []).map(entry => ({
+        type: 'scatter', mode: 'lines+markers',
+        name: entry.label,
+        x: timelineData.dates,
+        y: entry.values,
+        customdata: entry.details,
+        line: { color: communityColor(entry.community) },
+        marker: { color: communityColor(entry.community) },
+        hovertemplate: '%{x}<br>posts %{customdata.post} · commentaires %{customdata.comment} · reposts %{customdata.repost}<extra>%{fullData.name}</extra>',
+      }));
+      Plotly.react('timeline-chart', traces, {
+        margin: { l: 40, r: 20, b: 40, t: 20 },
+        paper_bgcolor: '#0f1115', plot_bgcolor: '#0f1115',
+        font: { color: '#e7e9ee', size: 12 },
+        xaxis: { title: 'Date' },
+        yaxis: { title: 'Contenu(s)' },
+        legend: { orientation: 'h' },
+      }, { responsive: true, displaylogo: false });
+    }
+
+    function renderCommunityMatrix() {
+      const container = document.getElementById('community-matrix');
+      container.replaceChildren();
+      const matrix = sankeyData.matrix;
+      if (!matrix || !matrix.labels.length) {
+        container.appendChild(el('p', 'Aucune interaction entre communautés sur la période.', 'empty'));
+        return;
+      }
+      const table = el('table');
+      const head = el('tr');
+      head.appendChild(el('th', 'Origine / Réagissant'));
+      matrix.labels.forEach(label => head.appendChild(el('th', label)));
+      table.appendChild(head);
+      matrix.values.forEach((row, rowIndex) => {
+        const tr = el('tr');
+        tr.appendChild(el('th', matrix.labels[rowIndex]));
+        row.forEach(value => tr.appendChild(el('td', value || '·')));
+        table.appendChild(tr);
+      });
+      container.appendChild(table);
     }
 
     function bindSankeyTooltip() {
@@ -398,6 +456,7 @@
       const response = await fetch(`/api/sankey?${params.toString()}`);
       sankeyData = await response.json();
       renderSankey();
+      renderCommunityMatrix();
     }
 
     function renderIndicators() {
@@ -467,8 +526,9 @@
       document.getElementById('view-untrusted').onclick = () => setView('untrusted');
       document.getElementById('view-timeline').onclick = () => setView('timeline');
       document.getElementById('view-indicators').onclick = () => setView('indicators');
-      const [indicatorsResponse] = await Promise.all([fetch('/api/indicators')]);
+      const [indicatorsResponse, timelineResponse] = await Promise.all([fetch('/api/indicators'), fetch('/api/timeline')]);
       indicatorsData = await indicatorsResponse.json();
+      timelineData = await timelineResponse.json();
       await loadSankey();
       if (sankeyData.range) {
         const fromInput = document.getElementById('sankey-from');

@@ -252,6 +252,29 @@ def test_sankey_date_cursor(page):
     assert len(values) < len(sankey_row()["links"])
 
 
+def test_timeline_time_series(page):
+    """F4 : l'onglet Timeline expose une vraie série temporelle des contenus par communauté."""
+    open_sankey(page)
+    page.wait_for_function(
+        "document.getElementById('timeline-chart').data && document.getElementById('timeline-chart').data.length > 0"
+    )
+    names = page.evaluate("document.getElementById('timeline-chart').data.map(t => t.name)")
+    assert "alice.bsky.social" in names
+    dates = page.evaluate("document.getElementById('timeline-chart').data[0].x")
+    assert len(dates) > 1
+    totals = page.evaluate("document.getElementById('timeline-chart').data.map(t => t.y.reduce((a, b) => a + b, 0))")
+    assert sum(totals) > 0
+
+
+def test_community_matrix(page):
+    """F4 : la matrice communauté × communauté est rendue avec les noms de communautés."""
+    open_sankey(page)
+    page.wait_for_selector("#community-matrix table")
+    text = page.locator("#community-matrix").inner_text()
+    assert "alice.bsky.social" in text
+    assert "Origine" in text
+
+
 def test_indicators_view(page):
     page.click("#view-indicators")
     page.wait_for_selector("#indicators .indicator-card")

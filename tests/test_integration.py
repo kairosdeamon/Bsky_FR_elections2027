@@ -167,7 +167,25 @@ def test_sankey_api_contract(monkeypatch):
     assert response.status_code == 200
     payload = response.json()
     assert "labels" in payload and "links" in payload
+    assert "matrix" in payload and "labels" in payload["matrix"] and "values" in payload["matrix"]
+    for link in payload["links"]:
+        assert link["value"] == link["comments"] + link["reposts"]
     assert client.get("/api/sankey", params={"from": "not-a-date"}).status_code == 422
+
+
+def test_timeline_api_series(monkeypatch):
+    _collect(monkeypatch, force=True)
+    client = TestClient(app)
+    response = client.get("/api/timeline")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["dates"]
+    assert payload["series"]
+    for entry in payload["series"]:
+        assert len(entry["values"]) == len(payload["dates"])
+        assert len(entry["details"]) == len(payload["dates"])
+        assert entry["label"]
+    assert any(value > 0 for entry in payload["series"] for value in entry["values"])
 
 
 def test_total_failure_preserves_corpus(monkeypatch):

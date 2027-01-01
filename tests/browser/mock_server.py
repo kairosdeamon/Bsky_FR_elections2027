@@ -82,6 +82,17 @@ for index in range(24):
     })
 
 
+def community_labels():
+    labels = {}
+    for community in sorted({node["community"] for node in NODES if node["community"] is not None}):
+        seeds = sorted(
+            node["handle"] for node in NODES
+            if node["community"] == community and node["is_seed"]
+        )
+        labels[community] = seeds[0] if seeds else f"Communauté {community}"
+    return labels
+
+
 def sankey_row(from_date=None, to_date=None):
     community_of = {node["did"]: node["community"] for node in NODES}
     candidate_communities = {node["community"] for node in NODES if node.get("candidature_declaree")}
@@ -108,24 +119,65 @@ def sankey_row(from_date=None, to_date=None):
             flow["reposts"] += 1
     communities = sorted({community for flow in flows for community in flow})
     index = {community: position for position, community in enumerate(communities)}
+    labels_map = community_labels()
+    labels = [labels_map.get(community, f"Communauté {community}") for community in communities]
     links = [
         {
             "source": index[source],
             "target": index[target],
-            "value": len(flow["posts"]) + flow["comments"] + flow["reposts"],
+            "value": flow["comments"] + flow["reposts"],
             "posts": len(flow["posts"]),
             "comments": flow["comments"],
             "reposts": flow["reposts"],
         }
         for (source, target), flow in sorted(flows.items())
     ]
+    matrix_values = [[0] * len(communities) for _ in communities]
+    for (source, target), flow in flows.items():
+        matrix_values[index[source]][index[target]] += flow["comments"] + flow["reposts"]
     dates = sorted(post["created_at"][:10] for post in POSTS)
     return {
         "range": {"min": dates[0], "max": dates[-1]},
         "candidates": [index[community] for community in candidate_communities if community in index],
-        "labels": [f"Communauté {community}" for community in communities],
+        "labels": labels,
         "links": links,
+        "matrix": {"labels": labels, "values": matrix_values},
     }
+
+
+def timeline_row():
+    labels_map = community_labels()
+    node_community = {node["did"]: node["community"] for node in NODES}
+    days = sorted(
+        {post["created_at"][:10] for post in POSTS}
+        | {edge["date"] for edge in EDGES if edge["kind"] == "repost" and edge.get("date")}
+    )
+    communities = sorted({node["community"] for node in NODES if node["community"] is not None})
+    series = []
+    for community in communities:
+        values = []
+        details = []
+        for day in days:
+            entry = {"post": 0, "comment": 0, "repost": 0}
+            for post in POSTS:
+                if node_community.get(post["did"]) == community and post["created_at"][:10] == day:
+                    entry["post" if post["kind"] == "post" else "comment"] += 1
+            for edge in EDGES:
+                if (
+                    edge["kind"] == "repost"
+                    and edge.get("date") == day
+                    and node_community.get(edge["source"]) == community
+                ):
+                    entry["repost"] += 1
+            values.append(entry["post"] + entry["comment"] + entry["repost"])
+            details.append(entry)
+        series.append({
+            "community": community,
+            "label": labels_map.get(community, f"Communauté {community}"),
+            "values": values,
+            "details": details,
+        })
+    return {"dates": days, "series": series}
 
 
 def indicator_row():
@@ -207,17 +259,14 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/health":
             self.send_json({"postgresql": "ok", "redis": "ok", "neo4j": "ok"})
         elif path == "/api/graph":
-            communities = []
-            for community in sorted({node["community"] for node in NODES if node["community"] is not None}):
-                seeds = sorted(
-                    node["handle"] for node in NODES
-                    if node["community"] == community and node["is_seed"]
-                )
-                communities.append({
-                    "id": community,
-                    "label": seeds[0] if seeds else f"Communauté {community}",
-                })
-            self.send_json({"nodes": NODES, "edges": EDGES, "communities": communities})
+            labels = community_labels()
+            self.send_json({
+                "nodes": NODES,
+                "edges": EDGES,
+                "communities": [{"id": community, "label": label} for community, label in labels.items()],
+            })
+        elif path == "/api/timeline":
+            self.send_json(timeline_row())
         elif path == "/api/sankey":
             self.send_json(sankey_row(from_date=query.get("from", [None])[0], to_date=query.get("to", [None])[0]))
         elif path == "/api/indicators":
