@@ -51,29 +51,52 @@
     .item { border-top: 1px solid #272b33; padding: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
     .item a { color: #7db7ff; }
     .empty { color: #9aa3b2; font-size: 13px; }
+    #view-tabs { flex-wrap: wrap; }
+    #accounts-details { margin: 8px 0; }
+    #accounts-list { overflow-x: auto; }
+    #accounts-list table { font-size: 12px; }
+    #accounts-list th button { background: none; border: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; padding: 0; }
+    .account-link { background: none; border: none; color: #7db7ff; cursor: pointer; font: inherit; padding: 0; text-decoration: underline; }
+    @media (max-width: 800px) {
+      header { flex-wrap: wrap; }
+      main { grid-template-columns: 1fr; height: auto; }
+      #views { min-height: 0; }
+      #graph { height: 70vh; min-height: 360px; }
+      #panel { border-left: none; border-top: 1px solid #272b33; }
+      #graph-controls { gap: 8px; }
+      #graph-search { min-width: 0; flex: 1; }
+      #sankey-controls { flex-wrap: wrap; }
+      #indicators, #accounts-list { overflow-x: auto; }
+    }
   </style>
 </head>
 <body>
   <header>
     <h1>Bsky FR — Présidentielle 2027</h1>
-    <span id="health" class="muted">chargement…</span>
+    <span id="health" class="muted" aria-live="polite">chargement…</span>
     <span style="flex: 1"></span>
-    <button id="view-full" class="view-btn active">Graphe complet</button>
-    <button id="view-untrusted" class="view-btn">Untrusted profils</button>
-    <button id="view-timeline" class="view-btn">Timeline</button>
-    <button id="view-indicators" class="view-btn">Indicateurs</button>
+    <div role="tablist" aria-label="Vues de l’application" id="view-tabs" style="display: flex; gap: 8px;">
+      <button id="view-full" class="view-btn active" role="tab" aria-selected="true" aria-controls="graph">Graphe complet</button>
+      <button id="view-untrusted" class="view-btn" role="tab" aria-selected="false" aria-controls="graph">Untrusted profils</button>
+      <button id="view-timeline" class="view-btn" role="tab" aria-selected="false" aria-controls="timeline">Timeline</button>
+      <button id="view-indicators" class="view-btn" role="tab" aria-selected="false" aria-controls="indicators">Indicateurs</button>
+    </div>
     <a class="view-btn" href="https://github.com/kairosdeamon/Bsky_FR_elections2027/blob/main/docs/methodologie.md" target="_blank" rel="noopener noreferrer">Méthodologie</a>
   </header>
   <main>
     <div id="views">
       <div id="graph-controls">
         <label><input type="checkbox" id="filter-interactions" checked> Interactions uniquement (follows masqués)</label>
-        <input type="search" id="graph-search" placeholder="Rechercher un compte…">
+        <input type="search" id="graph-search" placeholder="Rechercher un compte…" aria-label="Rechercher un compte (handle ou nom)">
         <button id="graph-reset" class="view-btn">Réinitialiser la vue</button>
-        <span id="graph-selection" class="muted"></span>
+        <span id="graph-selection" class="muted" aria-live="polite"></span>
       </div>
       <div id="community-legend"></div>
-      <div id="graph"></div>
+      <div id="graph" role="img" aria-label="Graphe 3D interactif ; alternative clavier : la liste des comptes ci-dessous."></div>
+      <details id="accounts-details">
+        <summary>Comptes — liste accessible au clavier (cliquez un en-tête de colonne pour trier)</summary>
+        <div id="accounts-list"></div>
+      </details>
       <div id="timeline" style="display: none">
         <div id="sankey-controls">
           <label>Du <input type="date" id="sankey-from"></label>
@@ -89,7 +112,7 @@
       </div>
       <div id="indicators" style="display: none"></div>
     </div>
-    <aside id="panel">
+    <aside id="panel" aria-label="Détail du compte sélectionné">
       <p class="empty">Cliquez sur un nœud pour afficher le profil, le sentiment, l’influence et les contenus.</p>
     </aside>
   </main>
@@ -102,10 +125,22 @@
     let searchQuery = '';
     let selectedDid = null;
 
+    const OKABE_ITO = ['#E69F00', '#56B4E9', '#009E73', '#F0E442', '#0072B2', '#D55E00', '#CC79A7'];
+
     function communityColor(community) {
       const value = Number.isInteger(community) ? community : 0;
-      const total = Math.max(1, (graphData && graphData.communities ? graphData.communities.length : 12) || 12);
+      if (value >= 0 && value < OKABE_ITO.length) return OKABE_ITO[value];
+      const total = Math.max(OKABE_ITO.length + 1, (graphData && graphData.communities ? graphData.communities.length : 12) || 12);
       return `hsl(${Math.round((value * 360) / total) % 360} 70% 62%)`;
+    }
+
+    function formatDate(value) {
+      if (!value) return '';
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return String(value);
+      const day = date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+      const time = date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      return `${day} à ${time}`;
     }
 
     function communityLabel(community) {
@@ -143,7 +178,7 @@
       items.forEach(item => {
         const wrapper = el('div', undefined, 'item');
         wrapper.appendChild(el('div', item.text || '(sans texte)'));
-        const meta = [item.created_at, item.sentiment_label, item.handle].filter(Boolean).join(' · ');
+        const meta = [formatDate(item.created_at), item.sentiment_label, item.handle].filter(Boolean).join(' · ');
         if (meta) wrapper.appendChild(el('div', meta, 'muted'));
         if (item.link_url && /^https?:\/\//.test(item.link_url)) {
           const link = el('a', item.link_url);
@@ -283,8 +318,8 @@
       const impersonators = nodes.filter(node => node.role === 'impersonator');
       const nonOfficial = nodes.filter(node => node.role === 'non_official');
       if (standard.length) traces.push(nodeTrace(standard, 'comptes'));
-      if (impersonators.length) traces.push(nodeTrace(impersonators, 'impersonators', { symbol: 'x', color: '#ef4444', size: 10 }));
-      if (nonOfficial.length) traces.push(nodeTrace(nonOfficial, 'non officiel', { symbol: 'diamond', color: '#f59e0b', size: 10 }));
+      if (impersonators.length) traces.push(nodeTrace(impersonators, 'impersonators', { symbol: 'x', color: '#D55E00', size: 10 }));
+      if (nonOfficial.length) traces.push(nodeTrace(nonOfficial, 'non officiel', { symbol: 'diamond', color: '#CC79A7', size: 10 }));
       return traces;
     }
 
@@ -327,11 +362,59 @@
       });
     }
 
+    let accountsSort = { key: 'handle', direction: 1 };
+
+    function renderAccountsList(nodes) {
+      const container = document.getElementById('accounts-list');
+      container.replaceChildren();
+      const sorted = [...nodes].sort((a, b) => {
+        const key = accountsSort.key;
+        const valueA = key === 'community' ? communityLabel(a.community) : (a[key] || '');
+        const valueB = key === 'community' ? communityLabel(b.community) : (b[key] || '');
+        return valueA.localeCompare(valueB, 'fr') * accountsSort.direction;
+      });
+      const table = el('table');
+      const head = el('tr');
+      [['handle', 'Compte'], ['display_name', 'Nom'], ['party', 'Parti'], ['community', 'Communauté']].forEach(([key, label]) => {
+        const th = el('th');
+        th.setAttribute('aria-sort', accountsSort.key === key ? (accountsSort.direction === 1 ? 'ascending' : 'descending') : 'none');
+        const button = el('button', label);
+        button.onclick = () => {
+          if (accountsSort.key === key) accountsSort.direction *= -1;
+          else accountsSort = { key, direction: 1 };
+          renderAccountsList(currentGraphNodes(currentView));
+        };
+        th.appendChild(button);
+        head.appendChild(th);
+      });
+      table.appendChild(head);
+      sorted.forEach(node => {
+        const row = el('tr');
+        const handleCell = el('td');
+        const link = el('button', node.handle || node.did, 'account-link');
+        link.onclick = () => {
+          selectedDid = node.did;
+          searchQuery = '';
+          document.getElementById('graph-search').value = '';
+          showNode(node.did);
+          renderGraph(currentView);
+        };
+        handleCell.appendChild(link);
+        row.appendChild(handleCell);
+        row.appendChild(el('td', node.display_name || '—'));
+        row.appendChild(el('td', node.party || '—'));
+        row.appendChild(el('td', node.community != null ? communityLabel(node.community) : '—'));
+        table.appendChild(row);
+      });
+      container.appendChild(table);
+    }
+
     function renderGraph(view) {
       currentView = view;
       const nodes = currentGraphNodes(view);
       Plotly.react('graph', buildTraces(nodes, graphData.edges), layout, { responsive: true, displaylogo: false });
       renderCommunityLegend(nodes);
+      renderAccountsList(nodes);
       const selection = document.getElementById('graph-selection');
       if (selectedDid) {
         const node = graphData.nodes.find(item => item.did === selectedDid);
@@ -358,8 +441,11 @@
       document.getElementById('timeline').style.display = view === 'timeline' ? '' : 'none';
       document.getElementById('indicators').style.display = view === 'indicators' ? '' : 'none';
       ['full', 'untrusted', 'timeline', 'indicators'].forEach(name => {
-        document.getElementById(`view-${name}`).classList.toggle('active', name === view);
+        const button = document.getElementById(`view-${name}`);
+        button.classList.toggle('active', name === view);
+        button.setAttribute('aria-selected', name === view ? 'true' : 'false');
       });
+      document.getElementById('accounts-details').style.display = isGraph ? '' : 'none';
       if (isGraph) renderGraph(view);
       if (view === 'timeline') {
         renderSankey();
@@ -529,9 +615,10 @@
       container.appendChild(el('p', sentimentNote, 'muted'));
       const run = indicatorsData.last_run;
       if (run) {
+        const runDate = run.finished_at ? formatDate(run.finished_at) : '';
         const truncations = Object.entries(run.truncations || {}).filter(([, value]) => value).map(([key, value]) => `${key} : ${value}`).join(', ');
         const failed = (run.failed_seeds || []).length ? ` · seeds en échec : ${run.failed_seeds.join(', ')}` : '';
-        container.appendChild(el('p', `Dernière collecte #${run.id} : ${run.finished_at || ''} · fenêtre ${run.days} j · statut ${run.status}${failed}${truncations ? ` · troncatures : ${truncations}` : ''}`, 'muted'));
+        container.appendChild(el('p', `Dernière collecte #${run.id} : ${runDate} · fenêtre ${run.days} j · statut ${run.status}${failed}${truncations ? ` · troncatures : ${truncations}` : ''}`, 'muted'));
       } else {
         container.appendChild(el('p', 'Aucune collecte tracée.', 'muted'));
       }
@@ -545,6 +632,7 @@
       const initialNodes = currentGraphNodes('full');
       Plotly.newPlot('graph', buildTraces(initialNodes, graphData.edges), layout, { responsive: true, displaylogo: false });
       renderCommunityLegend(initialNodes);
+      renderAccountsList(initialNodes);
       document.getElementById('graph').on('plotly_click', event => {
         const point = event.points && event.points[0];
         if (point && point.customdata) {
@@ -574,6 +662,16 @@
       document.getElementById('view-untrusted').onclick = () => setView('untrusted');
       document.getElementById('view-timeline').onclick = () => setView('timeline');
       document.getElementById('view-indicators').onclick = () => setView('indicators');
+      document.getElementById('view-tabs').onkeydown = event => {
+        if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+        const tabs = [...document.querySelectorAll('#view-tabs [role="tab"]')];
+        const index = tabs.indexOf(document.activeElement);
+        if (index === -1) return;
+        event.preventDefault();
+        const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+        next.focus();
+        next.click();
+      };
       const [indicatorsResponse, timelineResponse] = await Promise.all([fetch('/api/indicators'), fetch('/api/timeline')]);
       indicatorsData = await indicatorsResponse.json();
       timelineData = await timelineResponse.json();

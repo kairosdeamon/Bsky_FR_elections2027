@@ -301,6 +301,55 @@ def test_indicators_detail_F5(page):
     assert "Dernière collecte" in text
 
 
+def test_mobile_column_layout(page):
+    """F6 : sous 800 px, la page passe en colonne unique sans débordement horizontal."""
+    page.set_viewport_size({"width": 390, "height": 800})
+    page.wait_for_timeout(800)
+    scroll_width = page.evaluate("document.documentElement.scrollWidth")
+    assert scroll_width <= 390, f"débordement horizontal : {scroll_width}px"
+    columns = page.evaluate("getComputedStyle(document.querySelector('main')).gridTemplateColumns")
+    assert " " not in columns.strip(), f"pas en colonne unique : {columns}"
+    graph_box = page.locator("#graph").bounding_box()
+    panel_box = page.locator("#panel").bounding_box()
+    assert panel_box["y"] >= graph_box["y"] + graph_box["height"] - 5
+
+
+def test_aria_attributes(page):
+    """F6 : rôles d'onglets, aria-selected, aria-live et aria-label présents."""
+    assert page.evaluate("document.querySelectorAll('#view-tabs [role=\"tab\"]').length") == 4
+    assert page.evaluate("document.querySelectorAll('#view-tabs [role=\"tab\"][aria-selected=\"true\"]').length") == 1
+    assert page.locator("#graph-search").get_attribute("aria-label")
+    assert page.locator("#graph-selection").get_attribute("aria-live") == "polite"
+    assert page.locator("#health").get_attribute("aria-live") == "polite"
+
+
+def test_accounts_list_sort_search_and_keyboard(page):
+    """F6 : liste des comptes triable/cherchable, alternative clavier au graphe."""
+    page.click("#accounts-details summary")
+    page.wait_for_selector("#accounts-list table tr")
+    assert page.locator("#accounts-list table tr").count() > 1
+    page.click("#accounts-list th button")
+    assert page.locator("#accounts-list th").first.get_attribute("aria-sort") in {"ascending", "descending"}
+    page.fill("#graph-search", "alice")
+    page.wait_for_timeout(600)
+    assert page.locator("#accounts-list table tr").count() == 2
+    page.click("#accounts-list .account-link")
+    page.wait_for_selector("#panel h2")
+    assert "Alice Candidate" in page.locator("#panel").inner_text()
+
+
+def test_dates_readable_in_panel(page):
+    """F6 : les dates des fiches sont lisibles (pas d'ISO brut)."""
+    page.evaluate(
+        "document.getElementById('graph').emit('plotly_click', {points: [{customdata: 'did:plc:alice'}]})"
+    )
+    page.wait_for_selector("#panel h2")
+    page.evaluate("document.querySelectorAll('#panel details').forEach(detail => { detail.open = true; })")
+    panel_text = page.locator("#panel").inner_text()
+    assert "2026" in panel_text
+    assert "T10:00:00" not in panel_text
+
+
 def test_nodes_spacing_no_overlap(page):
     positions = page.evaluate("graphData.nodes.map(n => [n.x, n.y, n.z])")
     assert len({tuple(position) for position in positions}) == len(positions), "des nœuds se superposent"
