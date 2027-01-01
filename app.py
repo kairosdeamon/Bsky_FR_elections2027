@@ -1,7 +1,8 @@
 import json
+from datetime import date
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -125,7 +126,10 @@ def indicators():
 
 
 @app.get("/api/sankey")
-def sankey(from_date: str | None = None, to_date: str | None = None):
+def sankey(
+    from_date: date | None = Query(default=None, alias="from"),
+    to_date: date | None = Query(default=None, alias="to"),
+):
     date_filter = ""
     params: list = []
     if from_date:

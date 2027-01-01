@@ -1,4 +1,7 @@
-from collector import params_key
+from datetime import datetime, timedelta, timezone
+
+import collector
+from collector import cache_reusable, collect_seed, params_key
 
 
 def test_params_key_stable_and_sensitive():
@@ -8,3 +11,83 @@ def test_params_key_stable_and_sensitive():
     assert key != params_key(3, 10, 20, 50, seeds)
     assert key != params_key(14, 5, 20, 50, seeds)
     assert key != params_key(14, 10, 20, 50, [{"handle": "b.bsky.social"}])
+
+
+def test_params_key_includes_window_start():
+    seeds = [{"handle": "a.bsky.social"}]
+    assert params_key(14, 10, 20, 50, seeds, "2026-12-18") == params_key(14, 10, 20, 50, seeds, "2026-12-18")
+    assert params_key(14, 10, 20, 50, seeds, "2026-12-18") != params_key(14, 10, 20, 50, seeds, "2026-12-19")
+
+
+def test_cache_reusable_only_for_latest_completed_same_key():
+    key = "k"
+    assert cache_reusable({"id": 1, "status": "completed", "params_key": key}, key)
+    assert not cache_reusable({"id": 2, "status": "completed", "params_key": "autre"}, key)
+    assert not cache_reusable({"id": 3, "status": "failed", "params_key": key}, key)
+    assert not cache_reusable({"id": 4, "status": "running", "params_key": key}, key)
+    assert not cache_reusable(None, key)
+
+
+def _post(did, handle, uri, parent_uri=None, repost=False):
+    record = {"createdAt": datetime.now(timezone.utc).isoformat(), "text": "test"}
+    if parent_uri:
+        record["reply"] = {"parent": {"uri": parent_uri}, "root": {"uri": parent_uri}}
+    item = {"post": {"uri": uri, "author": {"did": did, "handle": handle, "displayName": handle}, "record": record}}
+    if repost:
+        item["reason"] = {"$type": "app.bsky.feed.defs#reasonRepost", "indexedAt": record["createdAt"]}
+    return item
+
+
+class _FakeCursor:
+    def __init__(self):
+        self.placeholder_nodes = []
+
+    def execute(self, sql, params=None):
+        if "INSERT INTO nodes (did)" in sql:
+            self.placeholder_nodes.append(params[0])
+
+
+class _FakeClient:
+    def profile(self, handle):
+        return {"did": "did:seed", "handle": handle, "displayName": "Seed"}
+
+    def follows(self, did, limit=100):
+        return {"follows": []}
+
+    def author_feed(self, did, cursor=None):
+        return {
+            "feed": [
+                _post("did:orig", "orig.bsky.social", "at://did:orig/app.bsky.feed.post/p1", repost=True),
+                _post("did:seed", "seed.bsky.social", "at://did:seed/app.bsky.feed.post/p2", parent_uri="at://did:other/app.bsky.feed.post/p3"),
+                _post("did:seed", "seed.bsky.social", "at://did:seed/app.bsky.feed.post/p4"),
+            ]
+        }
+
+    def thread(self, uri, depth=1):
+        return {"thread": {"replies": [_post("did:replier", "replier.bsky.social", "at://did:replier/app.bsky.feed.post/r1", parent_uri=uri)]}}
+
+
+def test_collect_seed_upserts_interaction_authors(monkeypatch):
+    nodes = {}
+    edges = []
+
+    def fake_upsert_node(cur, profile, seed=None):
+        nodes[profile["did"]] = profile
+        return profile["did"]
+
+    monkeypatch.setattr(collector, "upsert_node", fake_upsert_node)
+    monkeypatch.setattr(collector, "upsert_post", lambda cur, post: None)
+    monkeypatch.setattr(collector, "upsert_edge", lambda cur, source, target, kind, ref: edges.append((source, target, kind)))
+
+    cur = _FakeCursor()
+    stats = {"posts": 0, "reposts": 0, "comments": 0}
+    cutoff = datetime.now(timezone.utc) - timedelta(days=1)
+    collect_seed(_FakeClient(), cur, {"handle": "seed.bsky.social"}, cutoff, 1, 1, 5, stats)
+
+    assert "did:orig" in nodes
+    assert "did:replier" in nodes
+    assert "did:other" in cur.placeholder_nodes
+    assert edges
+    for source, target, _kind in edges:
+        assert source in nodes or source in cur.placeholder_nodes
+        assert target in nodes or target in cur.placeholder_nodes

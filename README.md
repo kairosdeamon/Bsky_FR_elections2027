@@ -36,7 +36,7 @@ python collector.py --days 14
 uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
-Une collecte lancée avec les **mêmes paramètres** (jours, pages, threads, replies et seeds) est **réutilisée depuis `collection_runs`** : pas de recollecte ni de recalcul, les statistiques en base sont affichées. Changer un paramètre ou utiliser `--force` lance une nouvelle collecte complète.
+Le cache de collecte est rattaché au **dernier run terminé** : une collecte est réutilisée depuis `collection_runs` uniquement si le run le plus récent est `completed` **et** a les mêmes paramètres **et** la même date de fenêtre (`today - days`, incluse dans `params_key`). Après une collecte avec d’autres paramètres ou un run en échec, la même commande relance une collecte complète au lieu d’afficher des statistiques obsolètes. `date` de fenêtre incluse : relancer le lendemain recharge les données. `--force` force toujours une recollecte.
 
 Pour le qualificateur LLM, exporter `MISTRAL_API_KEY` avant la collecte (optionnel : sans clé, le lexique est utilisé).
 
@@ -121,3 +121,7 @@ Le qualificateur LLM avec repli lexique (PR #4) et la collecte temps réel Jetst
 - La collecte est bornée par `--max-pages`, `--max-threads` et `--max-replies` pour rester légère.
 - Les données sont publiques et la période est relative à la date de collecte ;
 - la couverture des seeds reste incomplète : **19 des 29 candidats déclarés** n’ont pas de compte Bluesky vérifiable (profils vides ou homonymes), listés dans [docs/qualite-et-limites.md](docs/qualite-et-limites.md#limites-assumées).
+
+## Licence
+
+Ce projet est publié sous **GNU AGPL v3** (voir [`LICENSE`](LICENSE)). Les dépendances tierces conservent leurs licences (Plotly.js : MIT, etc.).
