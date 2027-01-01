@@ -13,7 +13,7 @@ Toutes les données viennent de **sources publiques Bluesky**. Deux pipelines le
 | API publique Bluesky | `app.bsky.feed.getAuthorFeed` | Posts, reposts et commentaires des seeds sur la fenêtre `--days` |
 | API publique Bluesky | `app.bsky.feed.getPostThread` | Réponses aux posts originaux des seeds (profondeur 1) |
 | Jetstream (`wss://jetstream2.bsky.app/subscribe`) | flux temps réel, filtres `wantedDids` + `wantedCollections=app.bsky.feed.post` | Posts et commentaires **nouveaux** des seeds, au fil de l’eau |
-| `seeds.json` (versionné) | liste curatée à la main | Comptes seeds : candidats, campagnes, partis, avec `entity_type`, `party`, `role` |
+| `seeds.json` (versionné) | liste curatée à la main | Comptes seeds : candidats, campagnes, partis, avec `entity_type`, `party`, `role`, **`candidature_declaree`, `source_url`, `verifie_le`** (provenance) |
 
 Les comptes sans compte Bluesky officiel vérifiable, et ceux portant un label d’imposture ou explicitement marqués non officiels, sont **conservés** dans `seeds.json` avec `role = impersonator` ou `non_official` : ils sont marqués d’une forme de nœud distincte dans le graphe et isolables via la vue **Untrusted profils**. La liste documente les choix de curation ; elle peut être adaptée sans modifier le pipeline.
 
@@ -27,7 +27,7 @@ Commande : `python -m src.collect.collector --days 14`. Le déroulé d’un pass
 2. **Staging** : création d’un schéma `staging_<run_id>` avec des tables `LIKE public.*` et `search_path` pointé dessus — les tables publiques ne sont pas verrouillées pendant les appels réseau ;
 3. **Pour chaque seed**, dans l’ordre de `seeds.json`, dans une **savepoint** (`conn.transaction()`) : un échec annule seulement ce seed et est journalisé (`failed_seeds`) ;
    - résolution du profil (`getProfile`) et upsert du nœud ;
-   - lecture des **100 premiers follows** et création des liens `follow` ;
+   - lecture **paginée des follows** (100 par page, 10 pages maximum, troncature journalisée dans les stats) et création des liens `follow` ;
    - parcours paginé de l’`author feed` (curseur), jusqu’à `--max-pages` pages ou jusqu’à la borne `--days` ; upsert des posts, arêtes `repost` et `reply`, compteurs `posts` / `reposts` / `comments` (les caractères NUL sont assainis) ;
    - pour `--max-threads` posts originaux, lecture du thread (profondeur 1) et upsert de `--max-replies` réponses maximum, avec upsert des auteurs ;
 4. **Qualification du sentiment** de tous les posts sans score (`process_sentiment_queue`, parcours direct des lignes sans file Redis, voir [Analyse & enrichissement](analyse-et-enrichissement.md)) ;

@@ -161,8 +161,8 @@
             ['Réponses reçues', activity.replies_received || 0],
             ['Degré', metrics.degree || 0],
             ['Centralité', Number(metrics.centrality || 0).toFixed(3)],
-            ['Fidélité communauté', `${Math.round((metrics.loyalty || 0) * 100)} %`],
-            ['Interactions inter-communautés', `${Math.round((metrics.interference || 0) * 100)} %`],
+            ['Fidélité communauté', metrics.loyalty == null ? '—' : `${Math.round(metrics.loyalty * 100)} %`],
+            ['Interactions inter-communautés', metrics.interference == null ? '—' : `${Math.round(metrics.interference * 100)} %`],
           ];
           rows.forEach(([label, value]) => {
             const row = el('tr');
@@ -186,7 +186,7 @@
     function markerSizes(list) {
       const values = list.map(node => {
         const metrics = node.metrics || {};
-        return metrics.eigenvector_centrality ?? metrics.degree ?? 0;
+        return metrics.pagerank ?? metrics.degree ?? 0;
       });
       const maxValue = Math.max(...values, 0.000001);
       return values.map(value => 5 + 15 * Math.sqrt(value / maxValue));
@@ -351,7 +351,7 @@
         ['Communautés', indicatorsData.communities ?? 0],
         ['Contents', indicatorsData.posts ?? 0],
         ['Interactions', Object.values(edges).reduce((sum, value) => sum + value, 0)],
-        ['Sentiment moyen', Number(indicatorsData.sentiment_avg || 0).toFixed(2)],
+        ['Sentiment moyen', indicatorsData.sentiment_avg == null ? 'Non mesuré' : Number(indicatorsData.sentiment_avg).toFixed(2)],
         ['Positive / négative / neutre', `${indicatorsData.positive || 0} / ${indicatorsData.negative || 0} / ${indicatorsData.neutral || 0}`],
         ['Imposteurs & non-officiels', indicatorsData.flagged ?? 0],
       ];
@@ -363,6 +363,11 @@
       });
       container.appendChild(grid);
       container.appendChild(el('p', Object.entries(edges).map(([kind, count]) => `${kind} : ${count}`).join(' · '), 'muted'));
+      const coverage = Object.entries(indicatorsData.sentiment_coverage || {}).map(([source, count]) => `${source} : ${count}`).join(' · ');
+      const sentimentNote = indicatorsData.sentiment_avg == null
+        ? `Moyenne globale masquée : précision non mesurée sur échantillon annoté. Sources : ${coverage || 'aucune'}.`
+        : `Précision mesurée sur ${indicatorsData.sentiment_quality?.annotated ?? '?'} contenus annotés. Sources : ${coverage || 'aucune'}.`;
+      container.appendChild(el('p', sentimentNote, 'muted'));
     }
 
     async function load() {

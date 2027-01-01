@@ -42,9 +42,9 @@ flowchart TD
     RT["src/collect/jetstream.py<br/>collecte temps réel"]
   end
   subgraph Stockage["Stockage centralisé"]
-    PG[("PostgreSQL<br/>nodes, posts, edges,<br/>collection_runs")]
-    RD[("Redis<br/>cache API, file de sentiment,<br/>cache LLM 24 h")]
-    N4[("Neo4j<br/>graphe des comptes<br/>et interactions")]
+    PG[("PostgreSQL<br/>nodes, posts, edges,<br/>collection_runs<br/>FK + CHECK, migrations versionnées")]
+    RD[("Redis<br/>cache API,<br/>cache LLM 24 h<br/>(clé versionnée)")]
+    N4[("Neo4j (optionnel)<br/>NEO4J_ENABLED=1<br/>profil Docker graph")]
   end
   subgraph Analyse["Analyse & enrichissement"]
     SENT["Sentiment<br/>LLM Mistral + repli lexique"]
@@ -67,6 +67,15 @@ flowchart TD
   PG --> FASTAPI
   FASTAPI --> WEB
 ```
+
+**Contrats et garanties en place :**
+
+- chaque collecte par lots écrit dans un **schéma de staging dédié au run**, puis fusionne en une transaction courte (`updated_at` pour préserver les écritures Jetstream) ; un **verrou advisory** PostgreSQL sérialise collectes et Jetstream ;
+- **migrations versionnées** (`schema_migrations`, `python -m src.storage.db`) : clés étrangères `edges → nodes` et `posts → nodes` (**différées, `NOT VALID`** pour tolérer l'existant) et contraintes `CHECK` sur `kind`, `status`, `sentiment_label` et `sentiment_score ∈ [-1, 1]` ;
+- `edges.occurred_at` porte la **date de l'action** (repost : `reason.indexedAt`), utilisée par le filtre de dates du Sankey — un repost récent d'un contenu ancien ne déforme plus la timeline ;
+- métriques : **PageRank** nommé ainsi (robuste sur graphe non connexe), `loyalty`/`interference` à `null` sans interaction, follows **paginés** (100 par page, 10 pages max) ;
+- seeds : champs de **provenance** `candidature_declaree`, `source_url`, `verifie_le` dans `seeds.json` et `nodes` ; le filtre « candidats » du Sankey s'appuie sur `candidature_declaree`, pas sur `role` ;
+- sentiment : lexique avec **négation** (fenêtre de 3 tokens) et **normalisation des pluriels** ; cache LLM indexé par **modèle + version de prompt** ; le texte du post est encapsulé comme **donnée** (`<post>…</post>`) pour parer à l'injection de prompt ; la **moyenne globale est masquée** dans `/api/indicators` tant qu'aucune mesure de précision sur échantillon annoté n'existe (table `sentiment_quality`), la **couverture** llm/lexicon est publiée.
 
 ---
 

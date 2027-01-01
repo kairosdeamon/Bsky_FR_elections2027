@@ -84,7 +84,11 @@ def reply_edge(post):
     target = did_from_uri(parent_uri)
     if not target:
         return None
-    return post["author"]["did"], target, "reply", post["uri"]
+    occurred_at = None
+    indexed_at = post.get("indexedAt")
+    if indexed_at:
+        occurred_at = datetime.fromisoformat(indexed_at)
+    return post["author"]["did"], target, "reply", post["uri"], occurred_at
 
 
 def store_message(cur, message, stats, handle_lookup=None):

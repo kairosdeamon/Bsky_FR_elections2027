@@ -54,12 +54,14 @@ def test_reply_edge():
         "reply": {"parent": {"uri": "at://did:plc:bob/app.bsky.feed.post/abc"}},
     }
     post = post_from_message(make_message(record=record))
-    assert reply_edge(post) == (
+    edge = reply_edge(post)
+    assert edge[:4] == (
         "did:plc:alice",
         "did:plc:bob",
         "reply",
         "at://did:plc:alice/app.bsky.feed.post/3lxyz",
     )
+    assert edge[4] is not None
     assert reply_edge(post_from_message(make_message())) is None
 
 

@@ -21,9 +21,9 @@ Code : `src/analysis/metrics.py` (`build_graph`, `community_metrics`, `layout_gr
 | :--- | :--- | :--- |
 | `degree`, `weighted_degree` | nombre d’interactions, pondérées | descriptif |
 | `centrality` | centralité de degré NetworkX | descriptif |
-| `eigenvector_centrality` | centralité eigenvector (numpy, repli PageRank) | sert de **taille des marqueurs** (fonction monotone normalisée), comme le PageRank dans [Gaumont et al. (2018)](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0201879) |
-| `loyalty` (fidélité) | part d’interactions `reply`/`repost` **internes** à la communauté | **proxy** |
-| `interference` (interférence) | part d’interactions `reply`/`repost` **externes** à la communauté | **proxy** |
+| `pagerank` | PageRank NetworkX (robuste sur graphe non connexe) | sert de **taille des marqueurs** (fonction monotone normalisée), comme le PageRank dans [Gaumont et al. (2018)](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0201879) |
+| `loyalty` (fidélité) | part d’interactions `reply`/`repost` **internes** à la communauté (`null` si aucune interaction) | **proxy** |
+| `interference` (interférence) | part d’interactions `reply`/`repost` **externes** à la communauté (`null` si aucune interaction) | **proxy** |
 | `internal_interactions`, `external_interactions` | compteurs bruts | descriptif |
 
 Ces métriques ne mesurent que les interactions **collectées** sur la fenêtre ; elles sont des proxys de fidélisation et d’ouverture, pas des mesures de pouvoir ou d’influence causale.
@@ -47,7 +47,7 @@ Le qualificateur est branché **derrière l’interface de sentiment existante**
 | Cache | Redis, 24 h, par empreinte du texte |
 | Traçabilité | `posts.sentiment_source` ∈ `{llm, lexicon}`, exposée par l’API |
 
-Le **lexique** (`sentiment_fr`) compte les occurrences de mots positifs et négatifs français : `score = (pos − neg) / (pos + neg)`, label déduit du signe, `(0.0, neutral)` sans mot du lexique.
+Le **lexique** (`sentiment_fr`) compte les occurrences de mots positifs et négatifs français : `score = (pos − neg) / (pos + neg)`, label déduit du signe, `(0.0, neutral)` sans mot du lexique. Il gère la **négation** (un mot négation dans les 3 tokens précédents inverse la contribution : « Ce n'est pas bien » → négatif) et la **normalisation des pluriels** (« violences » → « violence »). Limites assumées : pas de lemmes ni d'analyse syntaxique complète.
 
 ---
 
@@ -55,9 +55,9 @@ Le **lexique** (`sentiment_fr`) compte les occurrences de mots positifs et néga
 
 | Store | Contenu |
 | :--- | :--- |
-| PostgreSQL | `nodes` (comptes, communauté, positions, métriques JSONB), `posts` (textes intégraux, sentiment, source), `edges` (liens), `collection_runs` (traçabilité) |
-| Redis | cache des réponses API, file de qualification du sentiment, cache des qualifiers LLM |
-| Neo4j | refresh complet du graphe `(Account)` et des relations `INTERACT` à chaque analyse |
+| PostgreSQL | `nodes` (comptes, communauté, positions, métriques JSONB, provenance seeds), `posts` (textes intégraux, sentiment, source), `edges` (liens, `occurred_at` = date de l'action), `collection_runs` (traçabilité), `sentiment_quality` (mesure de précision annotée) |
+| Redis | cache des réponses API, cache des qualifiers LLM (clé incluant modèle et version de prompt) |
+| Neo4j | **optionnel** (`NEO4J_ENABLED=1`) : refresh complet du graphe `(Account)` et des relations `INTERACT` à chaque analyse |
 
 ---
 
@@ -71,4 +71,4 @@ Le **lexique** (`sentiment_fr`) compte les occurrences de mots positifs et néga
 | `GET /api/indicators` | indicateurs agrégés (nœuds, seeds, communautés, interactions, sentiment, comptes marqués) |
 | `GET /api/nodes/{did}` | fiche du compte, activité, sentiment agrégé, **posts et commentaires en texte intégral** avec score, label et source |
 
-Frontend (`static/index.html`, Plotly 2.35.2 **servi localement**) : graphe 3D explorable (rotation, zoom), **clic sur un nœud** ouvrant le panneau de détail avec sentiment, influence et listes de contenus. La **taille des marqueurs** est une fonction monotone de la centralité eigenvector normalisée au graphe, et la **caméra s’adapte automatiquement** à l’étendue des positions pour rester lisible quel que soit le nombre de nœuds.
+Frontend (`static/index.html`, Plotly 2.35.2 **servi localement**) : graphe 3D explorable (rotation, zoom), **clic sur un nœud** ouvrant le panneau de détail avec sentiment, influence et listes de contenus. La **taille des marqueurs** est une fonction monotone du **PageRank** normalisé au graphe, et la **caméra s’adapte automatiquement** à l’étendue des positions pour rester lisible quel que soit le nombre de nœuds. La **moyenne de sentiment globale** de `/api/indicators` est **masquée** (`sentiment_avg = null`, statut `nonMesure`) tant qu’aucune précision n’a été mesurée sur un échantillon annoté (table `sentiment_quality`) ; la **couverture** des sources (`llm`/`lexicon`) est publiée à la place.

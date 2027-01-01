@@ -1,8 +1,12 @@
 import json
+import re
 from pathlib import Path
 
 SEEDS_PATH = Path(__file__).parent.parent / "seeds.json"
-REQUIRED_FIELDS = {"handle", "name", "entity_type", "party", "role"}
+REQUIRED_FIELDS = {
+    "handle", "name", "entity_type", "party", "role",
+    "candidature_declaree", "source_url", "verifie_le",
+}
 ENTITY_TYPES = {"person", "organization"}
 ROLE_VALUES = {"candidat", "campagne", "parti", "coalition", "media_seed", "impersonator", "non_official"}
 
@@ -58,3 +62,16 @@ def test_seeds_linkedin_format():
         if "linkedin" in seed:
             url = seed["linkedin"]
             assert url.startswith("https://") and "linkedin.com/in/" in url, seed
+
+
+def test_seeds_provenance_fields():
+    for seed in load_seeds():
+        assert isinstance(seed["candidature_declaree"], bool), seed
+        assert seed["candidature_declaree"] == (seed["role"] == "candidat"), seed
+        assert seed["source_url"].startswith("https://"), seed
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", seed["verifie_le"]), seed
+
+
+def test_seeds_attal_party():
+    seeds = {seed["handle"]: seed for seed in load_seeds()}
+    assert seeds["gabriel-attal.bsky.social"]["party"] == "Renaissance"

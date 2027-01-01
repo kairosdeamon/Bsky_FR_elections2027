@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS nodes (
     party TEXT,
     role TEXT,
     linkedin TEXT,
+    candidature_declaree BOOLEAN DEFAULT FALSE,
+    source_url TEXT,
+    verifie_le DATE,
     is_seed BOOLEAN DEFAULT FALSE,
     community INTEGER,
     x DOUBLE PRECISION,
@@ -37,6 +40,9 @@ CREATE TABLE IF NOT EXISTS nodes (
     updated_at TIMESTAMPTZ DEFAULT now()
 );
 ALTER TABLE nodes ADD COLUMN IF NOT EXISTS linkedin TEXT;
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS candidature_declaree BOOLEAN DEFAULT FALSE;
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS source_url TEXT;
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS verifie_le DATE;
 CREATE TABLE IF NOT EXISTS posts (
     uri TEXT PRIMARY KEY,
     did TEXT,
@@ -60,10 +66,12 @@ CREATE TABLE IF NOT EXISTS edges (
     target_did TEXT,
     kind TEXT,
     ref_uri TEXT,
+    occurred_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ DEFAULT now(),
     PRIMARY KEY (source_did, target_did, kind, ref_uri)
 );
 ALTER TABLE edges ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT now();
+ALTER TABLE edges ADD COLUMN IF NOT EXISTS occurred_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS posts_did_idx ON posts(did);
 CREATE INDEX IF NOT EXISTS posts_parent_idx ON posts(parent_uri);
 CREATE INDEX IF NOT EXISTS edges_target_idx ON edges(target_did);
@@ -89,7 +97,59 @@ CREATE TABLE IF NOT EXISTS jetstream_state (
     id INTEGER PRIMARY KEY,
     last_time_us BIGINT
 );
+CREATE TABLE IF NOT EXISTS sentiment_quality (
+    id INTEGER PRIMARY KEY,
+    annotated INTEGER,
+    precision DOUBLE PRECISION,
+    measured_at TIMESTAMPTZ DEFAULT now()
+);
 """
+
+MIGRATIONS = [
+    (
+        "003_constraints",
+        """
+        DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'edges_source_fk') THEN
+                ALTER TABLE edges ADD CONSTRAINT edges_source_fk
+                    FOREIGN KEY (source_did) REFERENCES nodes(did)
+                    DEFERRABLE INITIALLY DEFERRED NOT VALID;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'edges_target_fk') THEN
+                ALTER TABLE edges ADD CONSTRAINT edges_target_fk
+                    FOREIGN KEY (target_did) REFERENCES nodes(did)
+                    DEFERRABLE INITIALLY DEFERRED NOT VALID;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'posts_did_fk') THEN
+                ALTER TABLE posts ADD CONSTRAINT posts_did_fk
+                    FOREIGN KEY (did) REFERENCES nodes(did)
+                    DEFERRABLE INITIALLY DEFERRED NOT VALID;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'edges_kind_check') THEN
+                ALTER TABLE edges ADD CONSTRAINT edges_kind_check
+                    CHECK (kind IN ('follow', 'reply', 'repost')) NOT VALID;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'posts_kind_check') THEN
+                ALTER TABLE posts ADD CONSTRAINT posts_kind_check
+                    CHECK (kind IN ('post', 'comment')) NOT VALID;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'runs_status_check') THEN
+                ALTER TABLE collection_runs ADD CONSTRAINT runs_status_check
+                    CHECK (status IN ('running', 'completed', 'partial', 'failed')) NOT VALID;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'posts_sentiment_label_check') THEN
+                ALTER TABLE posts ADD CONSTRAINT posts_sentiment_label_check
+                    CHECK (sentiment_label IN ('positive', 'negative', 'neutral')) NOT VALID;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'posts_sentiment_score_check') THEN
+                ALTER TABLE posts ADD CONSTRAINT posts_sentiment_score_check
+                    CHECK (sentiment_score BETWEEN -1 AND 1) NOT VALID;
+            END IF;
+        END $$;
+        """,
+    ),
+]
+
 
 
 def pg_connect():
@@ -136,6 +196,20 @@ def migrate():
         with conn.cursor() as cur:
             cur.execute("SELECT pg_advisory_lock(%s)", (COLLECT_LOCK_KEY,))
             cur.execute(_SCHEMA)
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version TEXT PRIMARY KEY,
+                    applied_at TIMESTAMPTZ DEFAULT now()
+                )
+                """
+            )
+            for version, sql in MIGRATIONS:
+                cur.execute("SELECT 1 FROM schema_migrations WHERE version = %s", (version,))
+                if cur.fetchone():
+                    continue
+                cur.execute(sql)
+                cur.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (version,))
         conn.commit()
 
 

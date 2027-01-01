@@ -13,6 +13,17 @@ def test_sentiment_fr():
     assert sentiment_fr("Bonjour") == (0.0, "neutral")
 
 
+def test_sentiment_fr_negation_and_plurals():
+    score, label = sentiment_fr("Ce n'est pas bien")
+    assert score < 0 and label == "negative"
+    score, label = sentiment_fr("Les violences continuent")
+    assert score < 0 and label == "negative"
+    score, label = sentiment_fr("Il a bien menti")
+    assert score <= 0 and label != "positive"
+    score, label = sentiment_fr("Aucune violence")
+    assert score >= 0 and label != "negative"
+
+
 def test_community_metrics():
     nodes = [{"did": "a"}, {"did": "b"}, {"did": "c"}]
     edges = [
@@ -29,7 +40,17 @@ def test_community_metrics():
     assert metrics["a"]["interference"] == round(1 / 3, 4)
     assert metrics["c"]["internal_interactions"] == 0
     assert metrics["c"]["external_interactions"] == 1
-    assert metrics["a"]["eigenvector_centrality"] > 0
+    assert metrics["a"]["pagerank"] > 0
+
+
+def test_community_metrics_loyalty_null_without_interactions():
+    nodes = [{"did": "a"}, {"did": "b"}]
+    edges = [{"source_did": "a", "target_did": "b", "kind": "follow", "ref_uri": "1"}]
+    graph = build_graph(nodes, edges)
+    _, metrics = community_metrics(graph, [{"a"}, {"b"}], edges)
+    assert metrics["a"]["loyalty"] is None
+    assert metrics["a"]["interference"] is None
+    assert metrics["a"]["pagerank"] > 0
 
 
 def test_layout_graph_dynamic_spacing():

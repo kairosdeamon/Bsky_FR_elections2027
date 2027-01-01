@@ -84,6 +84,7 @@ def excluded_handles():
 
 
 MIN_SEED_SUCCESS_RATIO = 0.9
+MAX_FOLLOW_PAGES = 10
 
 
 def min_required_seeds(total, ratio=MIN_SEED_SUCCESS_RATIO):
@@ -144,10 +145,12 @@ def is_full_profile(profile):
 
 def upsert_node(cur, profile, seed=None):
     did = profile["did"]
+    is_seed = bool(seed)
     cur.execute(
         """
-        INSERT INTO nodes (did, handle, display_name, description, entity_type, party, role, linkedin, is_seed, raw)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+        INSERT INTO nodes (did, handle, display_name, description, entity_type, party, role, linkedin,
+                           candidature_declaree, source_url, verifie_le, is_seed, raw)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
         ON CONFLICT (did) DO UPDATE SET
             handle = COALESCE(EXCLUDED.handle, nodes.handle),
             display_name = COALESCE(EXCLUDED.display_name, nodes.display_name),
@@ -156,6 +159,9 @@ def upsert_node(cur, profile, seed=None):
             party = COALESCE(EXCLUDED.party, nodes.party),
             role = COALESCE(EXCLUDED.role, nodes.role),
             linkedin = COALESCE(EXCLUDED.linkedin, nodes.linkedin),
+            candidature_declaree = CASE WHEN %s::boolean THEN EXCLUDED.candidature_declaree ELSE nodes.candidature_declaree END,
+            source_url = COALESCE(EXCLUDED.source_url, nodes.source_url),
+            verifie_le = COALESCE(EXCLUDED.verifie_le, nodes.verifie_le),
             is_seed = nodes.is_seed OR EXCLUDED.is_seed,
             raw = CASE WHEN %s::boolean THEN EXCLUDED.raw ELSE nodes.raw END,
             updated_at = now()
@@ -169,8 +175,12 @@ def upsert_node(cur, profile, seed=None):
             (seed or {}).get("party"),
             (seed or {}).get("role"),
             (seed or {}).get("linkedin"),
-            bool(seed),
+            bool((seed or {}).get("candidature_declaree")),
+            (seed or {}).get("source_url"),
+            (seed or {}).get("verifie_le"),
+            is_seed,
             json.dumps(profile, ensure_ascii=False),
+            is_seed,
             is_full_profile(profile),
         ),
     )
@@ -227,16 +237,18 @@ def ensure_node(cur, did):
     )
 
 
-def upsert_edge(cur, source, target, kind, ref_uri):
+def upsert_edge(cur, source, target, kind, ref_uri, occurred_at=None):
     if not source or not target or source == target:
         return
     cur.execute(
         """
-        INSERT INTO edges (source_did, target_did, kind, ref_uri)
-        VALUES (%s, %s, %s, %s)
-        ON CONFLICT (source_did, target_did, kind, ref_uri) DO UPDATE SET updated_at = now()
+        INSERT INTO edges (source_did, target_did, kind, ref_uri, occurred_at)
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (source_did, target_did, kind, ref_uri) DO UPDATE SET
+            occurred_at = COALESCE(EXCLUDED.occurred_at, edges.occurred_at),
+            updated_at = now()
         """,
-        (source, target, kind, ref_uri),
+        (source, target, kind, ref_uri, occurred_at),
     )
 
 
@@ -255,10 +267,17 @@ def collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies,
     profile = client.profile(seed["handle"])
     did = upsert_node(cur, profile, seed)
 
-    follows = client.follows(did, limit=100)
-    for account in follows.get("follows", [])[:100]:
-        upsert_node(cur, account)
-        upsert_edge(cur, did, account["did"], "follow", account["did"])
+    follow_cursor = None
+    for _ in range(MAX_FOLLOW_PAGES):
+        follows = client.follows(did, limit=100, cursor=follow_cursor)
+        for account in follows.get("follows") or []:
+            upsert_node(cur, account)
+            upsert_edge(cur, did, account["did"], "follow", account["did"])
+        follow_cursor = follows.get("cursor")
+        if not follow_cursor:
+            break
+    else:
+        stats["follows_truncated"] = stats.get("follows_truncated", 0) + 1
 
     seed_post_uris = []
     cursor = None
@@ -284,13 +303,13 @@ def collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies,
             if reason_type.endswith("reasonRepost"):
                 original_did = did_from_uri(post.get("uri"))
                 ensure_node(cur, original_did)
-                upsert_edge(cur, did, original_did, "repost", post.get("uri"))
+                upsert_edge(cur, did, original_did, "repost", post.get("uri"), activity_datetime(item))
                 stats["reposts"] += 1
             elif record.get("reply"):
                 parent_uri = record["reply"].get("parent", {}).get("uri")
                 parent_did = did_from_uri(parent_uri)
                 ensure_node(cur, parent_did)
-                upsert_edge(cur, author_did, parent_did, "reply", post.get("uri"))
+                upsert_edge(cur, author_did, parent_did, "reply", post.get("uri"), activity_datetime(item))
                 stats["comments"] += 1
             else:
                 stats["posts"] += 1
@@ -322,7 +341,7 @@ def collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies,
             parent_uri = record.get("reply", {}).get("parent", {}).get("uri") or uri
             parent_did = did_from_uri(parent_uri)
             ensure_node(cur, parent_did)
-            upsert_edge(cur, author_did, parent_did, "reply", post.get("uri"))
+            upsert_edge(cur, author_did, parent_did, "reply", post.get("uri"), parse_datetime(post.get("indexedAt")) or when)
             stats["comments"] += 1
 
 
@@ -407,13 +426,23 @@ def publish_neo4j(driver, nodes, edges, node_community, metrics):
             ).consume()
 
 
-NODE_COLUMNS = ["did", "handle", "display_name", "description", "entity_type", "party", "role", "linkedin", "is_seed", "community", "x", "y", "z", "metrics", "raw", "updated_at"]
+NODE_COLUMNS = ["did", "handle", "display_name", "description", "entity_type", "party", "role", "linkedin", "candidature_declaree", "source_url", "verifie_le", "is_seed", "community", "x", "y", "z", "metrics", "raw", "updated_at"]
 POST_COLUMNS = ["uri", "did", "handle", "created_at", "kind", "text", "parent_uri", "root_uri", "link_url", "sentiment_score", "sentiment_label", "sentiment_source", "raw", "updated_at"]
-EDGE_COLUMNS = ["source_did", "target_did", "kind", "ref_uri", "updated_at"]
+EDGE_COLUMNS = ["source_did", "target_did", "kind", "ref_uri", "occurred_at", "updated_at"]
 
 
 def _delete_stale_sql(schema, table, pk_columns):
     pk = ", ".join(pk_columns)
+    if table == "nodes":
+        return f"""
+            DELETE FROM public.nodes n
+            WHERE n.updated_at < %s AND n.did NOT IN (SELECT did FROM {schema}.nodes)
+              AND NOT EXISTS (
+                  SELECT 1 FROM public.edges e
+                  WHERE e.source_did = n.did OR e.target_did = n.did
+              )
+              AND NOT EXISTS (SELECT 1 FROM public.posts p WHERE p.did = n.did)
+        """
     return f"DELETE FROM public.{table} WHERE updated_at < %s AND ({pk}) NOT IN (SELECT {pk} FROM {schema}.{table})"
 
 

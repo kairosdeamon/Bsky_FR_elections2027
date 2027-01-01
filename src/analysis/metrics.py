@@ -42,12 +42,9 @@ def community_metrics(graph, communities, edges):
 
     degree_centrality = nx.degree_centrality(graph)
     try:
-        eigenvector_centrality = nx.eigenvector_centrality_numpy(graph)
+        pagerank = nx.pagerank(graph)
     except Exception:
-        try:
-            eigenvector_centrality = nx.pagerank(graph)
-        except Exception:
-            eigenvector_centrality = {node: 0.0 for node in graph.nodes}
+        pagerank = {node: 0.0 for node in graph.nodes}
     metrics = {}
     for node in graph.nodes:
         counts = interaction_counts[node]
@@ -56,9 +53,9 @@ def community_metrics(graph, communities, edges):
             "degree": graph.degree[node],
             "weighted_degree": graph.degree(node, weight="weight"),
             "centrality": round(degree_centrality.get(node, 0.0), 4),
-            "eigenvector_centrality": round(eigenvector_centrality.get(node, 0.0), 6),
-            "loyalty": round(counts["internal"] / total, 4) if total else 0.0,
-            "interference": round(counts["external"] / total, 4) if total else 0.0,
+            "pagerank": round(pagerank.get(node, 0.0), 6),
+            "loyalty": round(counts["internal"] / total, 4) if total else None,
+            "interference": round(counts["external"] / total, 4) if total else None,
             "internal_interactions": counts["internal"],
             "external_interactions": counts["external"],
         }

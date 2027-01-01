@@ -98,7 +98,7 @@ class _FakeClient:
     def profile(self, handle):
         return {"did": "did:seed", "handle": handle, "displayName": "Seed"}
 
-    def follows(self, did, limit=100):
+    def follows(self, did, limit=100, cursor=None):
         return {"follows": []}
 
     def author_feed(self, did, cursor=None):
@@ -124,7 +124,7 @@ def test_collect_seed_upserts_interaction_authors(monkeypatch):
 
     monkeypatch.setattr(collector, "upsert_node", fake_upsert_node)
     monkeypatch.setattr(collector, "upsert_post", lambda cur, post: None)
-    monkeypatch.setattr(collector, "upsert_edge", lambda cur, source, target, kind, ref: edges.append((source, target, kind)))
+    monkeypatch.setattr(collector, "upsert_edge", lambda cur, source, target, kind, ref, occurred_at=None: edges.append((source, target, kind)))
 
     cur = _FakeCursor()
     stats = {"posts": 0, "reposts": 0, "comments": 0}

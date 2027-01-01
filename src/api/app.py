@@ -125,6 +125,11 @@ def indicators():
             """
         )
         row = cur.fetchone()
+        cur.execute("SELECT sentiment_source, count(*) FROM posts GROUP BY sentiment_source")
+        coverage = {source or "inconnu": count for source, count in cur.fetchall()}
+        cur.execute("SELECT annotated, precision FROM sentiment_quality ORDER BY measured_at DESC LIMIT 1")
+        quality = cur.fetchone()
+    measured = bool(quality and quality[0])
     return {
         "nodes": nodes,
         "seeds": seeds,
@@ -132,7 +137,12 @@ def indicators():
         "flagged": flagged,
         "edges": edges,
         "posts": row[0],
-        "sentiment_avg": row[1],
+        "sentiment_avg": row[1] if measured else None,
+        "sentiment_avg_status": "mesure" if measured else "nonMesure",
+        "sentiment_coverage": coverage,
+        "sentiment_quality": (
+            {"annotated": quality[0], "precision": quality[1]} if measured else None
+        ),
         "positive": row[2],
         "negative": row[3],
         "neutral": row[4],
@@ -147,15 +157,23 @@ def sankey(
     date_filter = ""
     params: list = []
     if from_date:
-        date_filter += " AND p.created_at::date >= %s"
+        date_filter += " AND COALESCE(e.occurred_at, p.created_at)::date >= %s"
         params.append(from_date)
     if to_date:
-        date_filter += " AND p.created_at::date <= %s"
+        date_filter += " AND COALESCE(e.occurred_at, p.created_at)::date <= %s"
         params.append(to_date)
     with pg_cursor() as cur:
-        cur.execute("SELECT min(created_at)::date, max(created_at)::date FROM posts")
+        cur.execute(
+            """
+            SELECT min(d)::date, max(d)::date FROM (
+                SELECT created_at AS d FROM posts
+                UNION ALL
+                SELECT occurred_at AS d FROM edges WHERE occurred_at IS NOT NULL
+            ) t
+            """
+        )
         range_row = cur.fetchone()
-        cur.execute("SELECT DISTINCT community FROM nodes WHERE role = 'candidat' AND community IS NOT NULL")
+        cur.execute("SELECT DISTINCT community FROM nodes WHERE candidature_declaree AND community IS NOT NULL")
         candidate_communities = {row[0] for row in cur.fetchall()}
         cur.execute(
             f"""
@@ -230,7 +248,8 @@ def node_detail(did: str):
         cur.execute(
             """
             SELECT did, handle, display_name, description, entity_type, party, role,
-                   is_seed, community, metrics, raw, linkedin
+                   is_seed, community, metrics, raw, linkedin,
+                   candidature_declaree, source_url, verifie_le
             FROM nodes WHERE did = %s
             """,
             (did,),
@@ -251,6 +270,9 @@ def node_detail(did: str):
             "metrics": as_json(row[9]),
             "raw": as_json(row[10]),
             "linkedin": row[11],
+            "candidature_declaree": row[12],
+            "source_url": row[13],
+            "verifie_le": str(row[14]) if row[14] else None,
         }
         cur.execute(
             """
@@ -316,7 +338,14 @@ def node_detail(did: str):
         activity = {item[0]: item[1] for item in cur.fetchall()}
         cur.execute("SELECT kind, count(*) FROM posts WHERE did = %s GROUP BY kind", (did,))
         activity.update({item[0]: item[1] for item in cur.fetchall()})
-        activity["replies_received"] = len(replies)
+        cur.execute(
+            """
+            SELECT count(*) FROM posts p JOIN posts parent ON p.parent_uri = parent.uri
+            WHERE parent.did = %s AND p.kind = 'comment'
+            """,
+            (did,),
+        )
+        activity["replies_received"] = cur.fetchone()[0]
         cur.execute(
             """
             SELECT coalesce(avg(sentiment_score), 0),

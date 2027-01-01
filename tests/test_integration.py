@@ -6,7 +6,7 @@ jamais toucher au corpus de développement.
 """
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 import pytest
@@ -80,7 +80,22 @@ class FakeBluesky:
             "author": {"did": did, "handle": handle},
             "record": {"createdAt": datetime.now(timezone.utc).isoformat(), "text": "Bonjour le monde"},
         }
-        return {"feed": [{"post": post}]}
+        old_post = {
+            "uri": "at://did:plc:external/app.bsky.feed.post/old",
+            "author": {"did": "did:plc:external", "handle": "external.bsky.social"},
+            "record": {
+                "createdAt": (datetime.now(timezone.utc) - timedelta(days=400)).isoformat(),
+                "text": "ancien post",
+            },
+        }
+        repost = {
+            "post": old_post,
+            "reason": {
+                "$type": "app.bsky.feed.defs#reasonRepost",
+                "indexedAt": datetime.now(timezone.utc).isoformat(),
+            },
+        }
+        return {"feed": [{"post": post}, repost]}
 
     def thread(self, uri, depth=1):
         if self.fail_threads:
@@ -186,6 +201,21 @@ def test_seed_profile_not_overwritten_by_author_view():
             assert description == "bio complete"
             assert has_description is True
         conn.rollback()
+
+
+def test_repost_edge_occurred_at_uses_repost_date(monkeypatch):
+    _collect(monkeypatch, force=True)
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT occurred_at FROM edges WHERE kind = 'repost'")
+            rows = cur.fetchall()
+            assert rows
+            for (occurred_at,) in rows:
+                assert occurred_at is not None
+                assert occurred_at > datetime.now(timezone.utc) - timedelta(days=1)
+            cur.execute("SELECT created_at FROM posts WHERE uri = 'at://did:plc:external/app.bsky.feed.post/old'")
+            old = cur.fetchone()
+            assert old and old[0] < datetime.now(timezone.utc) - timedelta(days=300)
 
 
 def test_collect_refused_when_lock_held(monkeypatch):

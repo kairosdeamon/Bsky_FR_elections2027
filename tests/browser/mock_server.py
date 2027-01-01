@@ -11,9 +11,9 @@ from urllib.parse import parse_qs, unquote, urlparse
 ROOT = Path(__file__).parent.parent.parent
 
 NODES = [
-    {"did": "did:plc:alice", "handle": "alice.bsky.social", "display_name": "Alice Candidate", "entity_type": "person", "party": "Parti A", "role": "candidat", "is_seed": True, "community": 0, "linkedin": "https://www.linkedin.com/in/alice"},
+    {"did": "did:plc:alice", "candidature_declaree": True, "handle": "alice.bsky.social", "display_name": "Alice Candidate", "entity_type": "person", "party": "Parti A", "role": "candidat", "is_seed": True, "community": 0, "linkedin": "https://www.linkedin.com/in/alice"},
     {"did": "did:plc:bob", "handle": "bob.bsky.social", "display_name": "Bob Parti", "entity_type": "organization", "party": "Parti B", "role": "parti", "is_seed": True, "community": 1},
-    {"did": "did:plc:carol", "handle": "carol.bsky.social", "display_name": "Carol Candidate", "entity_type": "person", "party": "Parti A", "role": "candidat", "is_seed": True, "community": 0},
+    {"did": "did:plc:carol", "candidature_declaree": True, "handle": "carol.bsky.social", "display_name": "Carol Candidate", "entity_type": "person", "party": "Parti A", "role": "candidat", "is_seed": True, "community": 0},
     {"did": "did:plc:dave", "handle": "dave.bsky.social", "display_name": "Dave Parti", "entity_type": "organization", "party": "Parti C", "role": "parti", "is_seed": True, "community": 2},
     {"did": "did:plc:erin", "handle": "erin.bsky.social", "display_name": "Erin Impostor", "entity_type": "person", "party": "Parti A", "role": "impersonator", "is_seed": True, "community": 0},
     {"did": "did:plc:frank", "handle": "frank.bsky.social", "display_name": "Frank Officieux", "entity_type": "organization", "party": "Parti B", "role": "non_official", "is_seed": True, "community": 1},
@@ -35,7 +35,7 @@ for index, (node, position) in enumerate(zip(NODES, POSITIONS)):
     node["metrics"] = {
         "degree": 3,
         "centrality": 0.2,
-        "eigenvector_centrality": round(0.05 + (index % 5) * 0.02, 3),
+        "pagerank": round(0.05 + (index % 5) * 0.02, 3),
         "loyalty": 0.5,
         "interference": 0.5,
     }
@@ -84,7 +84,7 @@ for index in range(24):
 
 def sankey_row(from_date=None, to_date=None):
     community_of = {node["did"]: node["community"] for node in NODES}
-    candidate_communities = {node["community"] for node in NODES if node["role"] == "candidat"}
+    candidate_communities = {node["community"] for node in NODES if node.get("candidature_declaree")}
     flows = {}
     for edge in EDGES:
         if edge["kind"] not in {"reply", "repost"}:
@@ -142,7 +142,10 @@ def indicator_row():
         "flagged": sum(1 for node in NODES if node["role"] in {"impersonator", "non_official"}),
         "edges": dict(edges),
         "posts": len(POSTS),
-        "sentiment_avg": round(sum(post["sentiment_score"] for post in POSTS) / len(POSTS), 4),
+        "sentiment_avg": None,
+        "sentiment_avg_status": "nonMesure",
+        "sentiment_coverage": {"lexicon": len(POSTS)},
+        "sentiment_quality": None,
         "positive": labels["positive"],
         "negative": labels["negative"],
         "neutral": labels["neutral"],
