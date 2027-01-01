@@ -317,14 +317,22 @@ def collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies,
         cursor = data.get("cursor")
         if not cursor or (oldest and oldest < cutoff):
             break
+    else:
+        if cursor:
+            stats["pages_truncated"] += 1
 
+    if len(seed_post_uris) > max_threads:
+        stats["threads_truncated"] += len(seed_post_uris) - max_threads
     for uri in seed_post_uris[:max_threads]:
         try:
             thread = client.thread(uri, depth=1)
         except requests.RequestException:
             stats["threads_failed"] = stats.get("threads_failed", 0) + 1
             continue
-        replies = thread.get("thread", {}).get("replies", [])[:max_replies]
+        all_replies = thread.get("thread", {}).get("replies", [])
+        if len(all_replies) > max_replies:
+            stats["replies_truncated"] += len(all_replies) - max_replies
+        replies = all_replies[:max_replies]
         for reply in replies:
             post = reply.get("post")
             if not post:
@@ -463,7 +471,8 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
     cutoff = batch_started_at - timedelta(days=days)
     cache = redis_client()
     client = BlueskyClient(cache, use_cache=not force)
-    stats = {"posts": 0, "reposts": 0, "comments": 0, "seeds": 0, "threads_failed": 0}
+    stats = {"posts": 0, "reposts": 0, "comments": 0, "seeds": 0, "threads_failed": 0,
+             "pages_truncated": 0, "threads_truncated": 0, "replies_truncated": 0, "follows_truncated": 0}
     failed_seeds = []
     schema = f"staging_{run_id or 'tmp'}"
     with pg_connect() as conn:
@@ -476,11 +485,13 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
                 cur.execute(f"CREATE TABLE {schema}.{table} (LIKE public.{table} INCLUDING ALL)")
             cur.execute(f"SET search_path TO {schema}, public")
             for seed in seeds:
-                seed_stats = {"posts": 0, "reposts": 0, "comments": 0, "threads_failed": 0}
+                seed_stats = {"posts": 0, "reposts": 0, "comments": 0, "threads_failed": 0,
+                              "pages_truncated": 0, "threads_truncated": 0, "replies_truncated": 0, "follows_truncated": 0}
                 try:
                     with conn.transaction():
                         collect_seed(client, cur, seed, cutoff, max_pages, max_threads, max_replies, seed_stats)
-                    for key in ("posts", "reposts", "comments", "threads_failed"):
+                    for key in ("posts", "reposts", "comments", "threads_failed",
+                                "pages_truncated", "threads_truncated", "replies_truncated", "follows_truncated"):
                         stats[key] += seed_stats[key]
                     stats["seeds"] += 1
                     print(f"seed ok: {seed['handle']}")

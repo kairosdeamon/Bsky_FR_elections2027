@@ -18,6 +18,7 @@ from neo4j import GraphDatabase
 import src.collect.collector as collector
 import src.storage.db as db
 from src.api.app import app
+from src.storage.quality import run_checks
 from src.storage.db import COLLECT_LOCK_KEY, NEO4J_PASSWORD, NEO4J_URI, NEO4J_USER, REDIS_URL, migrate, pg_connect
 
 INTEGRATION_ENABLED = os.getenv("INTEGRATION") == "1"
@@ -216,6 +217,75 @@ def test_repost_edge_occurred_at_uses_repost_date(monkeypatch):
             cur.execute("SELECT created_at FROM posts WHERE uri = 'at://did:plc:external/app.bsky.feed.post/old'")
             old = cur.fetchone()
             assert old and old[0] < datetime.now(timezone.utc) - timedelta(days=300)
+
+
+def test_check_quality_passes_after_collect(monkeypatch):
+    _collect(monkeypatch, force=True)
+    _collect(monkeypatch, force=True)
+    results = run_checks()
+    failures = [r for r in results if r["severity"] == "blocking" and not r["ok"]]
+    assert failures == [], failures
+
+
+def test_check_quality_detects_future_date_and_missing_score(monkeypatch):
+    _collect(monkeypatch, force=True)
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE posts SET created_at = now() + interval '1 day', sentiment_score = NULL
+                WHERE uri = (SELECT uri FROM posts ORDER BY uri LIMIT 1)
+                """
+            )
+            results = run_checks(cur=cur)
+        conn.rollback()
+    by_control = {r["control"]: r for r in results}
+    assert by_control["future_dates"]["severity"] == "blocking"
+    assert by_control["future_dates"]["ok"] is False
+    assert by_control["contents_without_score"]["ok"] is False
+
+
+def test_sankey_date_filter_has_effect(monkeypatch):
+    """F1 : le curseur from/to doit filtrer réellement les flux (vrai serveur)."""
+    _collect(monkeypatch, force=True)
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO nodes (did, handle, community, candidature_declaree) VALUES
+                ('did:plc:qa_a', 'qa-a.bsky.social', 0, TRUE),
+                ('did:plc:qa_b', 'qa-b.bsky.social', 1, FALSE)
+                """
+            )
+            cur.execute(
+                """
+                INSERT INTO posts (uri, did, handle, created_at, kind, text, parent_uri,
+                                   sentiment_score, sentiment_label, sentiment_source) VALUES
+                ('at://did:plc:qa_a/app.bsky.feed.post/orig', 'did:plc:qa_a', 'qa-a.bsky.social',
+                 now(), 'post', 'original', NULL, 0.0, 'neutral', 'lexicon'),
+                ('at://did:plc:qa_b/app.bsky.feed.post/qa1', 'did:plc:qa_b', 'qa-b.bsky.social',
+                 now(), 'comment', 'reply', 'at://did:plc:qa_a/app.bsky.feed.post/orig',
+                 0.0, 'neutral', 'lexicon')
+                """
+            )
+            cur.execute(
+                """
+                INSERT INTO edges (source_did, target_did, kind, ref_uri, occurred_at) VALUES
+                ('did:plc:qa_b', 'did:plc:qa_a', 'reply',
+                 'at://did:plc:qa_b/app.bsky.feed.post/qa1', now())
+                """
+            )
+        conn.commit()
+    client = TestClient(app)
+    wide = client.get("/api/sankey", params={"from": "2020-01-01", "to": "2030-01-01"})
+    assert wide.status_code == 200
+    assert wide.json()["links"] != [], "un flux de test doit être visible sur la plage large"
+    narrow = client.get("/api/sankey", params={"from": "2030-01-01", "to": "2030-01-02"})
+    assert narrow.status_code == 200
+    assert narrow.json()["links"] == [], "la plage sans activité doit retourner zéro lien"
+    unfiltered = client.get("/api/sankey")
+    assert unfiltered.status_code == 200
+    assert unfiltered.json()["links"] == wide.json()["links"]
 
 
 def test_collect_refused_when_lock_held(monkeypatch):

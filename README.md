@@ -26,6 +26,7 @@ python3 -m venv .venv
 pip install -r requirements-lock.txt
 python -m src.storage.db
 python -m src.collect.collector --days 14
+python -m src.storage.quality
 python -m uvicorn src.api.app:app --host 127.0.0.1 --port 8000
 ```
 

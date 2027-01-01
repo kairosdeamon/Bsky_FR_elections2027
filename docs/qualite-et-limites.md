@@ -34,11 +34,36 @@ La CI ne dépend **ni de l’API Bluesky ni de l’API Mistral** : les appels ex
 | Repli lexique sans clé ou en cas d’échec LLM | le sentiment est toujours produit |
 | Cache Redis (API, LLM) | moins d’appels externes, coûts et latences bornés |
 | Upserts sur identifiants sources (DID, URI) | ré-exécutions idempotentes, pas de doublons |
-| `collection_runs` | chaque passage est traçable (statut `running`/`completed`/`partial`/`failed`, volumes, erreur, `failed_seeds`) ; la collecte utilise un schéma de staging puis une bascule courte pour ne pas bloquer l’API |
+| `collection_runs` | chaque passage est traçable (statut `running`/`completed`/`partial`/`failed`, volumes, erreur, `failed_seeds`, **troncatures** `pages`/`threads`/`replies`/`follows`) ; la collecte utilise un schéma de staging puis une bascule courte pour ne pas bloquer l’API |
 | Cache de collecte par paramètres (`params_key` + date de fenêtre + empreinte du code d’analyse) | réutilisation uniquement si le **dernier run** est `completed` avec la même clé ; les runs `partial`/`failed` ne sont pas réutilisés ; `--force` force une recollecte sans cache API |
 | Licence | GNU AGPL v3 (`LICENSE`) ; les dépendances tierces conservent leurs licences |
 | `posts.sentiment_source` | la part de sentiment produit par LLM est auditable |
 | Services sur `127.0.0.1`, identifiants `local-dev-only` | aucune exposition publique par défaut |
+
+---
+
+## 🔎 `check-quality` — contrôles bloquants
+
+```bash
+python -m src.storage.quality                # exit 1 si un contrôle bloquant échoue
+python -m src.storage.quality --json         # sortie machine
+python -m src.storage.quality --max-delta-ratio 0.3
+```
+
+| Contrôle | Sévérité | Règle |
+| :--- | :--- | :--- |
+| `orphan_edges`, `orphan_posts` | bloquant | 0 arête/post orphelin (les FK différées imposent aussi l’intégrité à l’écriture) |
+| `future_dates` | bloquant | 0 date (`posts.created_at`, `edges.occurred_at`) dans le futur (+5 min de tolérance) |
+| `out_of_window_edges` | bloquant | 0 arête avec `occurred_at` avant la fenêtre du run |
+| `out_of_window_posts` | warning | posts antérieurs à la fenêtre signalés (reposts de contenus anciens, cf. Q4) |
+| `collection_run_status` | bloquant | dernier run `completed` ou `partial` |
+| `seeds_resolution` | bloquant | 100 % des seeds de `seeds.json` résolus ou listés dans `failed_seeds` |
+| `volume_delta` | bloquant | écart de volume (nœuds, arêtes, contenus) vs run précédent ≤ `--max-delta-ratio` (défaut 50 %) |
+| `run_table_coherence` | bloquant | les compteurs du run ne doivent pas dépasser les tables réelles (ajouts post-publication tolérés en warning) |
+| `contents_without_score` | bloquant | 0 contenu sans score de sentiment |
+| `contents_without_text` | warning | part des contenus sans texte |
+| `truncation_*` | warning | troncatures `max_pages`/`max_threads`/`max_replies`/follows **signalées** depuis `collection_runs.truncations` |
+| `sentiment_split` | info | répartition `llm`/`lexicon` publiée |
 
 ---
 
@@ -48,9 +73,9 @@ La CI ne dépend **ni de l’API Bluesky ni de l’API Mistral** : les appels ex
 - la **fidélité** et l’**interférence** sont des **proxys** calculés sur les replies/reposts collectés, bornés par les paramètres de collecte ;
 - la collecte par lots **reconstruit le corpus** à chaque passage sur une fenêtre relative à la date de collecte ;
 - la collecte temps réel ne couvre que les **posts nouveaux des seeds** (pas leurs follows ni leurs reposts) ;
-- il n’existe pas encore de **contrôles d’intégrité SQL automatisés** (invariants et seuils du type `check-quality`) : les volumes et la cohérence sont vérifiés par les tests et la lecture des runs, pas par des invariants de base — c’est une piste d’itération ;
+- les contrôles d’intégrité SQL sont réunis dans **`check-quality`** (`python -m src.storage.quality`) ; les seuils de volume et les warning (contents sans texte, dates hors fenêtre de posts) restent des **proxys** à affiner sur de vraies collectes ;
 - les données sont **publiques** et la période est relative : les résultats décrivent la collecte, pas l’opinion générale ;
-- le filtre de période du Sankey utilise la date du contenu lié à l’arête : pour les **reposts**, il s’agit de la date du post d’origine (approximation, la date du repost n’étant pas stockée) ;
+- le filtre de période du Sankey utilise **`edges.occurred_at`** (date de l’action ; pour les reposts, `reason.indexedAt`), avec repli sur la date du post d’origine pour les arêtes anciennes sans `occurred_at` ;
 - **couverture des seeds incomplète** : sur les 29 candidats déclarés à la présidentielle 2027 (liste Wikipédia, 2026-12-31), **19 n’ont pas de compte Bluesky vérifiable** — Asselineau, Becht, Dupont-Aignan, Durif, Kazib, Labib, Lalanne, Legrand, **Le Pen**, Lisnard, Markovic, Mathieu, Mikolajczak, Mlekuz, **Philippe**, Platret, **Retailleau**, Riner, Polony. Les handles trouvés étaient des **profils vides ou des homonymes** et n’ont pas été retenus ; la carte du graphe sous-représente donc ces personnalités.
 
 ---

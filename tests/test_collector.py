@@ -140,6 +140,43 @@ def test_collect_seed_upserts_interaction_authors(monkeypatch):
         assert target in nodes or target in cur.placeholder_nodes
 
 
+def test_collect_seed_signals_truncations():
+    class TruncClient:
+        def profile(self, handle):
+            return {"did": "did:seed", "handle": handle, "displayName": "Seed"}
+
+        def follows(self, did, limit=100, cursor=None):
+            return {"follows": []}
+
+        def author_feed(self, did, cursor=None):
+            return {
+                "feed": [
+                    _post("did:seed", "seed.bsky.social", "at://did:seed/app.bsky.feed.post/p1"),
+                    _post("did:seed", "seed.bsky.social", "at://did:seed/app.bsky.feed.post/p2"),
+                ],
+                "cursor": "page2",
+            }
+
+        def thread(self, uri, depth=1):
+            return {
+                "thread": {
+                    "replies": [
+                        _post("did:replier", "replier.bsky.social", f"at://did:replier/app.bsky.feed.post/r{i}", parent_uri=uri)
+                        for i in range(3)
+                    ]
+                }
+            }
+
+    stats = {"posts": 0, "reposts": 0, "comments": 0, "threads_failed": 0,
+             "pages_truncated": 0, "threads_truncated": 0, "replies_truncated": 0, "follows_truncated": 0}
+    cutoff = datetime.now(timezone.utc) - timedelta(days=1)
+    collect_seed(TruncClient(), _FakeCursor(), {"handle": "seed.bsky.social"}, cutoff, 1, 1, 1, stats)
+
+    assert stats["pages_truncated"] == 1
+    assert stats["threads_truncated"] == 1
+    assert stats["replies_truncated"] == 2
+
+
 def test_bluesky_client_force_bypasses_cache(monkeypatch):
     import src.collect.collector as collector
 
