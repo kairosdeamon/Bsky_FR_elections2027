@@ -56,10 +56,12 @@ CREATE TABLE IF NOT EXISTS posts (
     sentiment_score DOUBLE PRECISION,
     sentiment_label TEXT,
     sentiment_source TEXT,
+    origin TEXT NOT NULL DEFAULT 'batch',
     raw JSONB DEFAULT '{}'::jsonb,
     updated_at TIMESTAMPTZ DEFAULT now()
 );
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS sentiment_source TEXT;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'batch';
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT now();
 CREATE TABLE IF NOT EXISTS edges (
     source_did TEXT,
@@ -164,6 +166,24 @@ def pg_cursor():
         with conn.cursor() as cur:
             yield cur
         conn.commit()
+
+
+@contextmanager
+def collection_lock():
+    """Verrou advisory de collecte, acquis avant toute création de run.
+
+    La connexion reste ouverte jusqu'a la sortie du bloc : le verrou de session
+    est detenu pendant toute la collecte (ou tout le Jetstream).
+    """
+    conn = psycopg.connect(PG_DSN, autocommit=True)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_try_advisory_lock(%s)", (COLLECT_LOCK_KEY,))
+            if not cur.fetchone()[0]:
+                raise RuntimeError("une autre collecte ou un jetstream est en cours")
+        yield
+    finally:
+        conn.close()
 
 
 def get_jetstream_cursor():

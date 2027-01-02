@@ -25,7 +25,7 @@ Les opinions politiques sont une catégorie particulière (article 9 RGPD). La b
 ## Durées de conservation
 
 - Corpus PostgreSQL : reconstruction par lots sur une **fenêtre glissante** (`--days`, défaut 14 jours) ; la publication par lots fusionne sans effacer les lignes réécrites depuis le début du lot (`updated_at`).
-- Collecte temps réel Jetstream : les contenus ajoutés entre deux collectes par lots sont conservés par le merge, **mais une limite connue subsiste (audit final M1)** : un collect par lots ultérieur peut effacer des contenus Jetstream. Ne pas compter sur leur persistance permanente.
+- Collecte temps réel Jetstream : les posts marqués `origin = 'jetstream'` et encore dans la fenêtre sont reportés dans le staging à chaque collecte par lots, avec leurs arêtes et nœuds (correctif M1 de l'audit final). Limite résiduelle documentée : un post supprimé sur Bluesky pendant que Jetstream était arrêté peut survivre jusqu'à la fin de la fenêtre, et le JSON `raw` d'un post peut citer un compte exclu via un embed.
 - Cache Redis des réponses API : **300 s** ; cache LLM : **24 h**.
 
 ## Droits des personnes

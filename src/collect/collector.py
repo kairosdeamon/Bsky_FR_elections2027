@@ -13,8 +13,8 @@ import requests
 from ..analysis.metrics import build_graph, community_metrics, layout_graph
 from ..analysis.sentiment import SentimentQualifier
 from ..storage.db import (
-    COLLECT_LOCK_KEY,
     NEO4J_ENABLED,
+    collection_lock,
     completed_run_stats,
     finish_collection_run,
     init_db,
@@ -168,6 +168,33 @@ def carry_over_failed(cur, failed_handles, cutoff):
     )
 
 
+def carry_over_jetstream(cur, cutoff):
+    """Recopie dans le staging les posts Jetstream encore dans la fenetre, avec leurs aretes et noeuds."""
+    cur.execute(
+        """
+        INSERT INTO posts SELECT * FROM public.posts
+        WHERE origin = 'jetstream' AND created_at >= %s
+        ON CONFLICT DO NOTHING
+        """,
+        (cutoff,),
+    )
+    cur.execute(
+        """
+        INSERT INTO edges SELECT * FROM public.edges
+        WHERE ref_uri IN (SELECT uri FROM posts WHERE origin = 'jetstream')
+        ON CONFLICT DO NOTHING
+        """
+    )
+    cur.execute(
+        """
+        INSERT INTO nodes SELECT * FROM public.nodes
+        WHERE did IN (SELECT source_did FROM edges UNION SELECT target_did FROM edges
+                      UNION SELECT did FROM posts)
+        ON CONFLICT (did) DO NOTHING
+        """
+    )
+
+
 MIN_SEED_SUCCESS_RATIO = 0.9
 MAX_FOLLOW_PAGES = 10
 
@@ -272,7 +299,7 @@ def upsert_node(cur, profile, seed=None):
     return did
 
 
-def upsert_post(cur, post):
+def upsert_post(cur, post, origin="batch"):
     record = post.get("record") or {}
     author = post.get("author") or {}
     reply = record.get("reply") or {}
@@ -281,8 +308,8 @@ def upsert_post(cur, post):
     kind = "comment" if reply else "post"
     cur.execute(
         """
-        INSERT INTO posts (uri, did, handle, created_at, kind, text, parent_uri, root_uri, link_url, raw)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+        INSERT INTO posts (uri, did, handle, created_at, kind, text, parent_uri, root_uri, link_url, raw, origin)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
         ON CONFLICT (uri) DO UPDATE SET
             did = EXCLUDED.did,
             handle = EXCLUDED.handle,
@@ -296,6 +323,7 @@ def upsert_post(cur, post):
             sentiment_score = CASE WHEN posts.text IS DISTINCT FROM EXCLUDED.text THEN NULL ELSE posts.sentiment_score END,
             sentiment_label = CASE WHEN posts.text IS DISTINCT FROM EXCLUDED.text THEN NULL ELSE posts.sentiment_label END,
             sentiment_source = CASE WHEN posts.text IS DISTINCT FROM EXCLUDED.text THEN NULL ELSE posts.sentiment_source END,
+            origin = CASE WHEN posts.origin = 'jetstream' THEN 'jetstream' ELSE EXCLUDED.origin END,
             updated_at = now()
         """,
         (
@@ -309,6 +337,7 @@ def upsert_post(cur, post):
             root.get("uri"),
             extract_link(record),
             json.dumps(post, ensure_ascii=False),
+            origin,
         ),
     )
 
@@ -522,7 +551,7 @@ def publish_neo4j(driver, nodes, edges, node_community, metrics):
 
 
 NODE_COLUMNS = ["did", "handle", "display_name", "description", "entity_type", "party", "role", "linkedin", "candidature_declaree", "source_url", "verifie_le", "is_seed", "community", "x", "y", "z", "metrics", "raw", "updated_at"]
-POST_COLUMNS = ["uri", "did", "handle", "created_at", "kind", "text", "parent_uri", "root_uri", "link_url", "sentiment_score", "sentiment_label", "sentiment_source", "raw", "updated_at"]
+POST_COLUMNS = ["uri", "did", "handle", "created_at", "kind", "text", "parent_uri", "root_uri", "link_url", "sentiment_score", "sentiment_label", "sentiment_source", "raw", "origin", "updated_at"]
 EDGE_COLUMNS = ["source_did", "target_did", "kind", "ref_uri", "occurred_at", "updated_at"]
 
 
@@ -564,6 +593,18 @@ def _merge_sql(schema, table, pk_columns, columns):
             else:
                 assignments.append(f"{column} = EXCLUDED.{column}")
         updates = ", ".join(assignments)
+    elif table == "posts":
+        assignments = []
+        for column in columns:
+            if column in pk_columns:
+                continue
+            if column == "origin":
+                assignments.append(
+                    "origin = CASE WHEN public.posts.origin = 'jetstream' THEN 'jetstream' ELSE EXCLUDED.origin END"
+                )
+            else:
+                assignments.append(f"{column} = EXCLUDED.{column}")
+        updates = ", ".join(assignments)
     else:
         updates = ", ".join(f"{column} = EXCLUDED.{column}" for column in columns if column not in pk_columns)
     cols = ", ".join(columns)
@@ -587,9 +628,6 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
     schema = f"staging_{run_id or 'tmp'}"
     with pg_connect() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT pg_try_advisory_lock(%s)", (COLLECT_LOCK_KEY,))
-            if not cur.fetchone()[0]:
-                raise RuntimeError("une autre collecte ou un jetstream est en cours")
             cur.execute(f"CREATE SCHEMA {schema}")
             for table in ("nodes", "posts", "edges"):
                 cur.execute(f"CREATE TABLE {schema}.{table} (LIKE public.{table} INCLUDING ALL)")
@@ -615,6 +653,7 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
                     f"(seuil {required}) ; corpus existant préservé"
                 )
             carry_over_failed(cur, failed_seeds, cutoff)
+            carry_over_jetstream(cur, cutoff)
             purge_excluded(cur, excluded, schema=schema)
             process_sentiment_queue(cur, cache)
             cur.execute(
@@ -695,6 +734,11 @@ def cache_reusable(latest_run, key, max_age_hours=24):
 
 def collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False, min_seed_ratio=MIN_SEED_SUCCESS_RATIO):
     init_db()
+    with collection_lock():
+        return _collect_locked(days, max_pages, max_threads, max_replies, force, min_seed_ratio)
+
+
+def _collect_locked(days=14, max_pages=10, max_threads=20, max_replies=50, force=False, min_seed_ratio=MIN_SEED_SUCCESS_RATIO):
     seeds = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
     seeds = [seed for seed in seeds if seed["handle"] not in excluded_handles()]
     window_start = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()

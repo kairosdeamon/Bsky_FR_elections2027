@@ -25,7 +25,7 @@ from .collector import (
     upsert_post,
 )
 from ..storage.db import (
-    COLLECT_LOCK_KEY,
+    collection_lock,
     finish_collection_run,
     get_jetstream_cursor,
     init_db,
@@ -107,7 +107,7 @@ def store_message(cur, message, stats, handle_lookup=None, excluded_dids=None):
         if handle:
             post["author"]["handle"] = handle
     ensure_node(cur, post["author"]["did"])
-    upsert_post(cur, post)
+    upsert_post(cur, post, origin="jetstream")
     edge = reply_edge(post)
     if edge and not (excluded_dids and edge[1] in excluded_dids):
         ensure_node(cur, edge[1])
@@ -134,10 +134,12 @@ async def consume(wanted_dids, conn, stats, max_seconds, handle_lookup=None, cur
                         conn.commit()
                         return cursor
                     try:
-                        raw = await asyncio.wait_for(ws.recv(), timeout=remaining)
+                        raw = await asyncio.wait_for(ws.recv(), timeout=min(remaining, 5))
                     except asyncio.TimeoutError:
                         conn.commit()
-                        return cursor
+                        pending = 0
+                        last_commit = time.monotonic()
+                        continue
                     message = json.loads(raw)
                     cursor = message.get("time_us") or cursor
                     set_jetstream_cursor(cur, cursor)
@@ -196,6 +198,11 @@ def main():
     args = parser.parse_args()
 
     init_db()
+    with collection_lock():
+        _run(args)
+
+
+def _run(args):
     seeds = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
     seeds = [seed for seed in seeds if seed["handle"] not in excluded_handles()]
     cache = redis_client()
@@ -208,9 +215,6 @@ def main():
     failed_seeds = []
     with pg_connect() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT pg_try_advisory_lock(%s)", (COLLECT_LOCK_KEY,))
-        if not cur.fetchone()[0]:
-            raise SystemExit("une autre collecte ou un jetstream est en cours")
         dids = []
         for seed in seeds:
             try:

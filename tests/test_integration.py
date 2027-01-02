@@ -525,3 +525,127 @@ def test_collect_refused_when_lock_held(monkeypatch):
             assert cur.fetchone()[0]
             with pytest.raises(RuntimeError):
                 _collect(monkeypatch, force=True)
+
+
+def test_refused_collection_creates_no_run(monkeypatch):
+    """M3 : une commande refusée (verrou détenu) ne crée aucun run et ne casse ni cache ni check-quality."""
+    _collect(monkeypatch, force=True)
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_try_advisory_lock(%s)", (COLLECT_LOCK_KEY,))
+            assert cur.fetchone()[0]
+            cur.execute("SELECT count(*) FROM collection_runs")
+            runs_before = cur.fetchone()[0]
+            with pytest.raises(RuntimeError):
+                _collect(monkeypatch, force=True)
+            cur.execute("SELECT count(*) FROM collection_runs")
+            assert cur.fetchone()[0] == runs_before, "un run a été créé malgré le refus"
+            cur.execute("SELECT status FROM collection_runs ORDER BY id DESC LIMIT 1")
+            assert cur.fetchone()[0] == "completed"
+    cached = _collect(monkeypatch)
+    assert cached.get("cached") is True, "le cache a été invalidé par le refus"
+    results = run_checks()
+    assert [r for r in results if r["severity"] == "blocking" and not r["ok"]] == []
+
+
+def test_jetstream_commits_on_silence(monkeypatch):
+    """M2 : en flux calme (un message puis silence), le post est visible en moins de 6 s."""
+    _collect(monkeypatch, force=True)
+    import asyncio
+    import json
+    import time
+
+    from src.collect import jetstream as jetstream_module
+
+    message = {
+        "did": "did:plc:js_test",
+        "time_us": int(datetime.now(timezone.utc).timestamp() * 1_000_000),
+        "kind": "commit",
+        "commit": {
+            "operation": "create",
+            "collection": "app.bsky.feed.post",
+            "rkey": "silence1",
+            "repo": "did:plc:js_test",
+            "record": {"text": "silence", "createdAt": datetime.now(timezone.utc).isoformat()},
+        },
+    }
+
+    class FakeWS:
+        def __init__(self):
+            self.calls = 0
+
+        async def recv(self):
+            self.calls += 1
+            if self.calls == 1:
+                return json.dumps(message)
+            await asyncio.sleep(3600)
+
+    class FakeConnect:
+        async def __aenter__(self):
+            return FakeWS()
+
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr(jetstream_module.websockets, "connect", lambda url, max_size=None: FakeConnect())
+
+    async def scenario():
+        start = time.monotonic()
+        with pg_connect() as conn:
+            task = asyncio.create_task(
+                jetstream_module.consume(["did:plc:js_test"], conn, {"posts": 0, "comments": 0}, 12)
+            )
+            visible_at = None
+            while time.monotonic() - start < 10:
+                await asyncio.sleep(0.5)
+                with pg_connect() as peek:
+                    with peek.cursor() as cur:
+                        cur.execute("SELECT count(*) FROM posts WHERE uri LIKE '%silence1%'")
+                        if cur.fetchone()[0] > 0:
+                            visible_at = time.monotonic() - start
+                            break
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        return visible_at
+
+    visible_at = asyncio.run(scenario())
+    assert visible_at is not None, "post Jetstream jamais visible en flux calme"
+    assert visible_at < 6, f"commit trop tardif : {visible_at:.1f} s"
+
+
+def test_batch_preserves_jetstream_posts(monkeypatch):
+    """M1 : un post Jetstream écrit entre deux lots survit au collect par lots suivant."""
+    _collect(monkeypatch, force=True)
+    from src.collect.jetstream import store_message
+
+    seed_did = "did:plc:delphinebatho_bsky_social"
+    message = {
+        "did": seed_did,
+        "time_us": int(datetime.now(timezone.utc).timestamp() * 1_000_000),
+        "kind": "commit",
+        "commit": {
+            "operation": "create",
+            "collection": "app.bsky.feed.post",
+            "rkey": "jetstream1",
+            "repo": seed_did,
+            "record": {"text": "via jetstream", "createdAt": datetime.now(timezone.utc).isoformat()},
+        },
+    }
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            store_message(cur, message, {"posts": 0, "comments": 0})
+        conn.commit()
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM posts WHERE uri LIKE '%jetstream1%'")
+            assert cur.fetchone()[0] == 1
+    _collect(monkeypatch, force=True)
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM posts WHERE uri LIKE '%jetstream1%'")
+            assert cur.fetchone()[0] == 1, "le post Jetstream a été effacé par le lot"
+            cur.execute("SELECT origin FROM posts WHERE uri LIKE '%jetstream1%'")
+            assert cur.fetchone()[0] == "jetstream"
