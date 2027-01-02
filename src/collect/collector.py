@@ -506,13 +506,16 @@ def write_neo4j(driver, nodes, edges):
 
 def analyse_and_store(cur, nodes, edges):
     graph = build_graph(nodes, edges)
+    previous = dict(
+        cur.execute("SELECT did, community FROM public.nodes WHERE community IS NOT NULL").fetchall()
+    )
     if graph.number_of_edges() == 0:
         communities = [{node} for node in graph.nodes]
         modularity = 0.0
     else:
         communities = nx.community.louvain_communities(graph, weight="weight", seed=42)
         modularity = nx.community.modularity(graph, communities, weight="weight")
-    node_community, metrics = community_metrics(graph, communities, edges)
+    node_community, metrics = community_metrics(graph, communities, edges, previous=previous)
     positions = layout_graph(graph)
     for node in nodes:
         did = node["did"]

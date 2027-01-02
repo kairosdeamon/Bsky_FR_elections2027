@@ -6,12 +6,12 @@ Le corpus collecté est transformé en **graphe de comptes et d’interactions**
 
 ## 🕸️ Construction du Graphe
 
-Code : `src/analysis/metrics.py` (`build_graph`, `community_metrics`, `layout_graph`).
+Code : `src/analysis/metrics.py` (`build_graph`, `community_metrics`, `stabilize_community_ids`, `layout_graph`).
 
 - **Nœuds** : les comptes (`nodes.did`) ;
 - **Arêtes** : `follow`, `reply`, `repost`, avec un **poids de 2** pour `reply` et `repost`, 1 pour `follow` ;
 - **Communautés** : détection **Louvain** (`networkx`, `seed = 42`, pondérée par le poids des arêtes) ;
-- **Positions 3D** : layout **spring** en dimension 3 (`seed = 42`), stocké dans `nodes.x/y/z`, avec **dispersion adaptative via le paramètre `k`** (`layout_k` : `k = max(1, (N/100)^(1/3)) / √N`, qui amplifie la répulsion sur les grands graphes pour limiter les amas) ; les coordonnées restent **normalisées** (pas de multiplication) et la **caméra du frontend est fixe** au chargement (F2).
+- **Positions 3D** : layout **spring** en dimension 3 (`seed = 42`) **uniquement sur le noyau d'interactions** (réponses/reposts) ; les nœuds reliés seulement par des follows sont placés de façon déterministe (offset sha256) à proximité de leurs cibles positionnées (M4) ; stocké dans `nodes.x/y/z`, avec **dispersion adaptative via le paramètre `k`** (`layout_k` : `k = max(1, (N/100)^(1/3)) / √N`, qui amplifie la répulsion sur les grands graphes pour limiter les amas) ; les coordonnées restent **normalisées** (pas de multiplication) et la **caméra du frontend est fixe** au chargement (F2). **Identifiants de communautés stables (M4)** : `stabilize_community_ids` réutilise l'identifiant précédent quand le coefficient de Jaccard avec l'ancienne communauté est ≥ 0,3 (`analyse_and_store` recharge la partition de `public.nodes`).
 
 ---
 
