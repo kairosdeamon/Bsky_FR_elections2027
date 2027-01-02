@@ -17,6 +17,7 @@ from .collector import (
     excluded_handles,
     process_sentiment_queue,
     publish_neo4j,
+    resolve_excluded_dids,
     run_status,
     sanitize,
     upsert_edge,
@@ -91,13 +92,15 @@ def reply_edge(post):
     return post["author"]["did"], target, "reply", post["uri"], occurred_at
 
 
-def store_message(cur, message, stats, handle_lookup=None):
+def store_message(cur, message, stats, handle_lookup=None, excluded_dids=None):
     post = post_from_message(message)
     if not post:
         return False
     if post.get("deleted"):
         cur.execute("DELETE FROM edges WHERE ref_uri = %s", (post["uri"],))
         cur.execute("DELETE FROM posts WHERE uri = %s", (post["uri"],))
+        return True
+    if excluded_dids and post["author"]["did"] in excluded_dids:
         return True
     if handle_lookup:
         handle = handle_lookup(post["author"]["did"])
@@ -106,16 +109,17 @@ def store_message(cur, message, stats, handle_lookup=None):
     ensure_node(cur, post["author"]["did"])
     upsert_post(cur, post)
     edge = reply_edge(post)
-    if edge:
+    if edge and not (excluded_dids and edge[1] in excluded_dids):
         ensure_node(cur, edge[1])
         upsert_edge(cur, *edge)
+    if edge:
         stats["comments"] += 1
     else:
         stats["posts"] += 1
     return True
 
 
-async def consume(wanted_dids, conn, stats, max_seconds, handle_lookup=None, cursor=None):
+async def consume(wanted_dids, conn, stats, max_seconds, handle_lookup=None, cursor=None, excluded_dids=None):
     deadline = time.monotonic() + max_seconds
     cur = conn.cursor()
     pending = 0
@@ -137,7 +141,7 @@ async def consume(wanted_dids, conn, stats, max_seconds, handle_lookup=None, cur
                     message = json.loads(raw)
                     cursor = message.get("time_us") or cursor
                     set_jetstream_cursor(cur, cursor)
-                    if store_message(cur, message, stats, handle_lookup):
+                    if store_message(cur, message, stats, handle_lookup, excluded_dids):
                         pending += 1
                         if pending >= 100 or time.monotonic() - last_commit >= 5:
                             conn.commit()
@@ -196,6 +200,10 @@ def main():
     seeds = [seed for seed in seeds if seed["handle"] not in excluded_handles()]
     cache = redis_client()
     client = BlueskyClient(cache)
+    try:
+        excluded = resolve_excluded_dids(client)
+    except RuntimeError as exc:
+        raise SystemExit(str(exc))
     stats = {"posts": 0, "comments": 0}
     failed_seeds = []
     with pg_connect() as conn:
@@ -224,7 +232,7 @@ def main():
         run_id = start_collection_run(days=None)
         cursor = get_jetstream_cursor()
         try:
-            asyncio.run(consume(dids, conn, stats, args.seconds, handle_lookup, cursor=cursor))
+            asyncio.run(consume(dids, conn, stats, args.seconds, handle_lookup, cursor=cursor, excluded_dids=excluded))
             conn.commit()
             nodes, edges, node_community, metrics = finalize(cur, cache, stats)
             conn.commit()

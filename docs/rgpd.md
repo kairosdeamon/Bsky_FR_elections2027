@@ -24,15 +24,21 @@ Les opinions politiques sont une catégorie particulière (article 9 RGPD). La b
 
 ## Durées de conservation
 
-- Corpus PostgreSQL : reconstruction par lots sur une **fenêtre glissante** (`--days`, défaut 14 jours) ; la publication par lots préserve les contenus réécrits par Jetstream depuis le début du lot.
-- Collecte temps réel Jetstream : les contenus ajoutés entre deux collectes par lots sont conservés jusqu’à la prochaine reconstruction.
+- Corpus PostgreSQL : reconstruction par lots sur une **fenêtre glissante** (`--days`, défaut 14 jours) ; la publication par lots fusionne sans effacer les lignes réécrites depuis le début du lot (`updated_at`).
+- Collecte temps réel Jetstream : les contenus ajoutés entre deux collectes par lots sont conservés par le merge, **mais une limite connue subsiste (audit final M1)** : un collect par lots ultérieur peut effacer des contenus Jetstream. Ne pas compter sur leur persistance permanente.
 - Cache Redis des réponses API : **300 s** ; cache LLM : **24 h**.
 
 ## Droits des personnes
 
 Chaque personne concernée peut exercer ses droits d’**accès, rectification, effacement, limitation, opposition et portabilité** via le **canal privé** de [SECURITY.md](../SECURITY.md) (security advisory), **pas via une issue publique**.
 
-**Procédure de retrait :** les mainteneurs ajoutent le handle du compte à la variable d’environnement `EXCLUDED_HANDLES` (liste séparée par des virgules) ; le compte est alors exclu de la collecte par lots et de Jetstream à la prochaine exécution.
+**Procédure de retrait (effective depuis l'audit final B2) :** les mainteneurs ajoutent le handle du compte à `EXCLUDED_HANDLES` et/ou son DID à `EXCLUDED_DIDS` (listes séparées par des virgules).
+
+- En début de chaque collecte par lots, les handles exclus sont **résolus en DID** ; si un handle exclu est **irrésolvable, la publication est annulée** (corpus existant préservé).
+- Les **nœuds, posts et arêtes** des comptes exclus sont **purgés du staging et des tables publiques** pendant la publication (arêtes source, cible ou `ref_uri` pointant vers un DID exclu).
+- **Jetstream** ignore les messages de ces comptes et ne crée **aucune arête vers une cible exclue**.
+- Le contrôle bloquant **`rgpd_exclusions`** de `check-quality` (`python -m src.storage.quality`) vérifie qu'**aucune ligne** ne subsiste pour un compte exclu (par handle ou par DID).
+- Le JSON `raw` d'un autre post peut encore **citer** un compte exclu (embed) : cette citation est conservée et documentée ici ; elle ne constitue pas une collecte du compte exclu.
 
 ## Sécurité et partage
 

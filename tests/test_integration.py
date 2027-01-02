@@ -69,10 +69,24 @@ class FakeBluesky:
     def profile(self, handle):
         if self.fail_all or handle == self.fail_handle:
             raise RuntimeError("boom")
-        return {"did": "did:plc:" + handle.replace(".", "_"), "handle": handle, "displayName": handle}
+        return {
+            "did": "did:plc:" + handle.replace(".", "_"),
+            "handle": handle,
+            "displayName": handle,
+            "description": f"bio de {handle}",
+            "followersCount": 10,
+        }
 
     def follows(self, did, limit=100, cursor=None):
-        return {"follows": []}
+        follows = []
+        for index in range(3):
+            handle = f"follow{index}.bsky.social"
+            follows.append({
+                "did": "did:plc:" + handle.replace(".", "_"),
+                "handle": handle,
+                "displayName": f"Follow {index}",
+            })
+        return {"follows": follows}
 
     def author_feed(self, did, cursor=None, limit=100):
         handle = did[len("did:plc:"):].replace("_", ".")
@@ -334,6 +348,173 @@ def test_sankey_date_filter_has_effect(monkeypatch):
     unfiltered = client.get("/api/sankey")
     assert unfiltered.status_code == 200
     assert unfiltered.json()["links"] == wide.json()["links"]
+
+
+def _seed_snapshot(cur, did):
+    cur.execute(
+        "SELECT is_seed, party, role, candidature_declaree, description FROM nodes WHERE did = %s",
+        (did,),
+    )
+    identity = cur.fetchone()
+    cur.execute("SELECT count(*) FROM posts WHERE did = %s", (did,))
+    posts = cur.fetchone()[0]
+    cur.execute("SELECT count(*) FROM edges WHERE source_did = %s OR target_did = %s", (did, did))
+    edges = cur.fetchone()[0]
+    cur.execute(
+        "SELECT count(*) FROM posts p JOIN posts parent ON p.parent_uri = parent.uri WHERE parent.did = %s",
+        (did,),
+    )
+    replies = cur.fetchone()[0]
+    return identity, posts, edges, replies
+
+
+def test_partial_collection_preserves_failed_seed(monkeypatch):
+    """B1 : un seed en panne lors d'un run partial conserve identité, posts et arêtes."""
+    _collect(monkeypatch, force=True)
+    handle = "delphinebatho.bsky.social"
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT did FROM nodes WHERE handle = %s", (handle,))
+            did = cur.fetchone()[0]
+            before = _seed_snapshot(cur, did)
+            cur.execute("SELECT count(*) FROM nodes WHERE is_seed")
+            seeds_before = cur.fetchone()[0]
+    _collect(monkeypatch, fail_handle=handle, force=True)
+    _run_id, status, failed = _latest_run()
+    assert status == "partial"
+    assert failed == [handle]
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            after = _seed_snapshot(cur, did)
+            assert after == before, f"données du seed en échec perdues : {before} -> {after}"
+            cur.execute("SELECT count(*) FROM nodes WHERE is_seed")
+            assert cur.fetchone()[0] == seeds_before
+    results = run_checks()
+    failures = [r for r in results if r["severity"] == "blocking" and not r["ok"]]
+    assert failures == [], failures
+
+
+def test_check_quality_detects_failed_seed_loss(monkeypatch):
+    _collect(monkeypatch, force=True)
+    handle = "delphinebatho.bsky.social"
+    _collect(monkeypatch, fail_handle=handle, force=True)
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE nodes SET is_seed = FALSE WHERE handle = %s", (handle,))
+            results = run_checks(cur=cur)
+        conn.rollback()
+    by_control = {r["control"]: r for r in results}
+    assert by_control["failed_seeds_preserved"]["ok"] is False
+
+
+def test_excluded_dids_purged_from_corpus(monkeypatch):
+    """B2 : EXCLUDED_DIDS purge nœuds, posts et arêtes des comptes exclus."""
+    monkeypatch.setenv("EXCLUDED_DIDS", "did:plc:external")
+    _collect(monkeypatch, force=True)
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM nodes WHERE did = 'did:plc:external'")
+            assert cur.fetchone()[0] == 0
+            cur.execute("SELECT count(*) FROM posts WHERE did = 'did:plc:external'")
+            assert cur.fetchone()[0] == 0
+            cur.execute(
+                """
+                SELECT count(*) FROM edges
+                WHERE source_did = 'did:plc:external' OR target_did = 'did:plc:external'
+                   OR split_part(ref_uri, '/', 3) = 'did:plc:external'
+                """
+            )
+            assert cur.fetchone()[0] == 0
+    results = run_checks()
+    assert [r for r in results if r["severity"] == "blocking" and not r["ok"]] == []
+
+
+def test_excluded_handles_purged_for_third_parties(monkeypatch):
+    """B2 : EXCLUDED_HANDLES s'applique aussi aux comptes tiers (résolution en DID)."""
+    monkeypatch.setenv("EXCLUDED_HANDLES", "follow0.bsky.social")
+    _collect(monkeypatch, force=True)
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT did FROM nodes WHERE handle = 'follow0.bsky.social'")
+            assert cur.fetchone() is None
+            cur.execute(
+                """
+                SELECT count(*) FROM edges e
+                LEFT JOIN nodes s ON s.did = e.source_did
+                LEFT JOIN nodes t ON t.did = e.target_did
+                WHERE s.handle = 'follow0.bsky.social' OR t.handle = 'follow0.bsky.social'
+                """
+            )
+            assert cur.fetchone()[0] == 0
+    results = run_checks()
+    assert [r for r in results if r["severity"] == "blocking" and not r["ok"]] == []
+
+
+def test_check_quality_detects_excluded_rows(monkeypatch):
+    monkeypatch.setenv("EXCLUDED_DIDS", "did:plc:external")
+    _collect(monkeypatch, force=True)
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("INSERT INTO nodes (did, handle) VALUES ('did:plc:external', 'external.bsky.social')")
+            results = run_checks(cur=cur)
+        conn.rollback()
+    by_control = {r["control"]: r for r in results}
+    assert by_control["rgpd_exclusions"]["ok"] is False
+
+
+def test_jetstream_ignores_excluded_author_and_target(monkeypatch):
+    """B2 : Jetstream ignore l'auteur exclu et ne crée pas d'arête vers une cible exclue."""
+    _collect(monkeypatch, force=True)
+    from src.collect.jetstream import store_message
+
+    excluded = "did:plc:excluded"
+    stats = {"posts": 0, "comments": 0}
+    author_msg = {
+        "did": excluded,
+        "time_us": 1767225600000000,
+        "kind": "commit",
+        "commit": {
+            "operation": "create",
+            "collection": "app.bsky.feed.post",
+            "rkey": "excluded1",
+            "repo": excluded,
+            "record": {"text": "exclu", "createdAt": "2026-01-01T00:00:00Z"},
+        },
+    }
+    reply_msg = {
+        "did": "did:plc:normal",
+        "time_us": 1767225600000000,
+        "kind": "commit",
+        "commit": {
+            "operation": "create",
+            "collection": "app.bsky.feed.post",
+            "rkey": "normal1",
+            "repo": "did:plc:normal",
+            "record": {
+                "text": "réponse",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "reply": {
+                    "parent": {"uri": "at://did:plc:excluded/app.bsky.feed.post/x"},
+                    "root": {"uri": "at://did:plc:excluded/app.bsky.feed.post/x"},
+                },
+            },
+        },
+    }
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            store_message(cur, author_msg, stats, excluded_dids={excluded})
+            store_message(cur, reply_msg, stats, excluded_dids={excluded})
+        conn.commit()
+    with pg_connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM posts WHERE did = %s", (excluded,))
+            assert cur.fetchone()[0] == 0
+            cur.execute("SELECT count(*) FROM nodes WHERE did = %s", (excluded,))
+            assert cur.fetchone()[0] == 0
+            cur.execute("SELECT count(*) FROM edges WHERE source_did = %s OR target_did = %s", (excluded, excluded))
+            assert cur.fetchone()[0] == 0
+            cur.execute("SELECT count(*) FROM posts WHERE uri = 'at://did:plc:normal/app.bsky.feed.post/normal1'")
+            assert cur.fetchone()[0] == 1
 
 
 def test_collect_refused_when_lock_held(monkeypatch):

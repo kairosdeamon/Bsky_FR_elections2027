@@ -83,6 +83,91 @@ def excluded_handles():
     return {handle.strip() for handle in os.getenv("EXCLUDED_HANDLES", "").split(",") if handle.strip()}
 
 
+def excluded_dids_env():
+    return {item.strip() for item in os.getenv("EXCLUDED_DIDS", "").split(",") if item.strip()}
+
+
+def resolve_excluded_dids(client):
+    """DID des comptes exclus (RGPD) : EXCLUDED_DIDS + résolution de EXCLUDED_HANDLES.
+    Lève une erreur si un handle exclu est irrésolvable (publication annulée)."""
+    dids = excluded_dids_env()
+    for handle in sorted(excluded_handles()):
+        try:
+            profile = client.profile(handle)
+        except Exception as exc:
+            raise RuntimeError(
+                f"exclusion RGPD : handle {handle} irrésolvable ({exc}) ; publication annulée"
+            ) from exc
+        dids.add(profile["did"])
+    return dids
+
+
+def purge_excluded(cur, dids, schema=None):
+    """Supprime nœuds, posts et arêtes des comptes exclus (staging ou public)."""
+    if not dids:
+        return
+    prefix = f"{schema}." if schema else "public."
+    values = sorted(dids)
+    cur.execute(
+        f"DELETE FROM {prefix}edges WHERE source_did = ANY(%s) OR target_did = ANY(%s)"
+        " OR split_part(ref_uri, '/', 3) = ANY(%s)",
+        (values, values, values),
+    )
+    cur.execute(f"DELETE FROM {prefix}posts WHERE did = ANY(%s)", (values,))
+    cur.execute(f"DELETE FROM {prefix}nodes WHERE did = ANY(%s)", (values,))
+
+
+def carry_over_failed(cur, failed_handles, cutoff):
+    """Recopie dans le staging l'état public des seeds en échec (identité, posts, arêtes)
+    pour éviter leur destruction par la publication partielle."""
+    if not failed_handles:
+        return
+    cur.execute("SELECT did FROM public.nodes WHERE is_seed AND handle = ANY(%s)", (sorted(failed_handles),))
+    dids = [row[0] for row in cur.fetchall()]
+    if not dids:
+        return
+    values = sorted(dids)
+    cur.execute(
+        """
+        INSERT INTO edges SELECT * FROM public.edges
+        WHERE (source_did = ANY(%s) OR target_did = ANY(%s))
+          AND (occurred_at IS NULL OR occurred_at >= %s)
+        ON CONFLICT DO NOTHING
+        """,
+        (values, values, cutoff),
+    )
+    cur.execute(
+        """
+        INSERT INTO posts SELECT * FROM public.posts
+        WHERE (did = ANY(%s) AND created_at >= %s)
+           OR uri IN (SELECT ref_uri FROM edges WHERE source_did = ANY(%s) OR target_did = ANY(%s))
+        ON CONFLICT DO NOTHING
+        """,
+        (values, cutoff, values, values),
+    )
+    cur.execute(
+        """
+        INSERT INTO nodes SELECT * FROM public.nodes WHERE did = ANY(%s)
+        ON CONFLICT (did) DO UPDATE SET
+            handle = EXCLUDED.handle, display_name = EXCLUDED.display_name,
+            description = EXCLUDED.description, entity_type = EXCLUDED.entity_type,
+            party = EXCLUDED.party, role = EXCLUDED.role, linkedin = EXCLUDED.linkedin,
+            candidature_declaree = EXCLUDED.candidature_declaree,
+            source_url = EXCLUDED.source_url, verifie_le = EXCLUDED.verifie_le,
+            is_seed = EXCLUDED.is_seed, raw = EXCLUDED.raw
+        """,
+        (values,),
+    )
+    cur.execute(
+        """
+        INSERT INTO nodes SELECT * FROM public.nodes
+        WHERE did IN (SELECT source_did FROM edges UNION SELECT target_did FROM edges
+                      UNION SELECT did FROM posts)
+        ON CONFLICT (did) DO NOTHING
+        """
+    )
+
+
 MIN_SEED_SUCCESS_RATIO = 0.9
 MAX_FOLLOW_PAGES = 10
 
@@ -458,7 +543,29 @@ def _delete_stale_sql(schema, table, pk_columns):
 
 def _merge_sql(schema, table, pk_columns, columns):
     pk = ", ".join(pk_columns)
-    updates = ", ".join(f"{column} = EXCLUDED.{column}" for column in columns if column not in pk_columns)
+    if table == "nodes":
+        coalesce_columns = {
+            "handle", "display_name", "description", "entity_type", "party", "role",
+            "linkedin", "source_url", "verifie_le",
+        }
+        or_columns = {"is_seed", "candidature_declaree"}
+        assignments = []
+        for column in columns:
+            if column in pk_columns:
+                continue
+            if column in coalesce_columns:
+                assignments.append(f"{column} = COALESCE(EXCLUDED.{column}, public.nodes.{column})")
+            elif column in or_columns:
+                assignments.append(f"{column} = public.nodes.{column} OR EXCLUDED.{column}")
+            elif column == "raw":
+                assignments.append(
+                    "raw = CASE WHEN EXCLUDED.raw = '{}'::jsonb THEN public.nodes.raw ELSE EXCLUDED.raw END"
+                )
+            else:
+                assignments.append(f"{column} = EXCLUDED.{column}")
+        updates = ", ".join(assignments)
+    else:
+        updates = ", ".join(f"{column} = EXCLUDED.{column}" for column in columns if column not in pk_columns)
     cols = ", ".join(columns)
     return (
         f"INSERT INTO public.{table} ({cols}) SELECT {cols} FROM {schema}.{table} "
@@ -473,6 +580,7 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
     cutoff = batch_started_at - timedelta(days=days)
     cache = redis_client()
     client = BlueskyClient(cache, use_cache=not force)
+    excluded = resolve_excluded_dids(client)
     stats = {"posts": 0, "reposts": 0, "comments": 0, "seeds": 0, "threads_failed": 0,
              "pages_truncated": 0, "threads_truncated": 0, "replies_truncated": 0, "follows_truncated": 0}
     failed_seeds = []
@@ -506,6 +614,8 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
                     f"publication annulée : {stats['seeds']}/{len(seeds)} seeds réussis "
                     f"(seuil {required}) ; corpus existant préservé"
                 )
+            carry_over_failed(cur, failed_seeds, cutoff)
+            purge_excluded(cur, excluded, schema=schema)
             process_sentiment_queue(cur, cache)
             cur.execute(
                 "SELECT did, handle, display_name, entity_type, party, role, is_seed FROM nodes"
@@ -543,6 +653,7 @@ def _collect(days=14, max_pages=10, max_threads=20, max_replies=50, force=False,
             ):
                 cur.execute(_delete_stale_sql(schema, table, pk_columns), (batch_started_at,))
                 cur.execute(_merge_sql(schema, table, pk_columns, columns), (batch_started_at,))
+            purge_excluded(cur, excluded)
             cur.execute(f"DROP SCHEMA {schema} CASCADE")
             conn.commit()
     try:

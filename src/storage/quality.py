@@ -32,6 +32,10 @@ def _excluded_handles():
     return {handle.strip() for handle in os.getenv("EXCLUDED_HANDLES", "").split(",") if handle.strip()}
 
 
+def _excluded_dids():
+    return {item.strip() for item in os.getenv("EXCLUDED_DIDS", "").split(",") if item.strip()}
+
+
 def _all_seed_handles():
     seeds = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
     return {seed["handle"] for seed in seeds} - _excluded_handles()
@@ -115,6 +119,38 @@ def _run_checks(cur, max_delta_ratio):
         f"{old_posts} post(s) antérieurs à la fenêtre (reposts de contenus anciens, cf. Q4)",
     )
 
+    excluded_handles = sorted(_excluded_handles())
+    excluded_dids = sorted(_excluded_dids())
+    rgpd_offenders = 0
+    if excluded_handles:
+        rgpd_offenders += one("SELECT count(*) FROM nodes WHERE handle = ANY(%s)", (excluded_handles,))[0]
+        rgpd_offenders += one("SELECT count(*) FROM posts WHERE handle = ANY(%s)", (excluded_handles,))[0]
+        rgpd_offenders += one(
+            """
+            SELECT count(*) FROM edges e
+            LEFT JOIN nodes s ON s.did = e.source_did
+            LEFT JOIN nodes t ON t.did = e.target_did
+            WHERE s.handle = ANY(%s) OR t.handle = ANY(%s)
+            """,
+            (excluded_handles, excluded_handles),
+        )[0]
+    if excluded_dids:
+        rgpd_offenders += one("SELECT count(*) FROM nodes WHERE did = ANY(%s)", (excluded_dids,))[0]
+        rgpd_offenders += one("SELECT count(*) FROM posts WHERE did = ANY(%s)", (excluded_dids,))[0]
+        rgpd_offenders += one(
+            """
+            SELECT count(*) FROM edges
+            WHERE source_did = ANY(%s) OR target_did = ANY(%s) OR split_part(ref_uri, '/', 3) = ANY(%s)
+            """,
+            (excluded_dids, excluded_dids, excluded_dids),
+        )[0]
+    add(
+        "rgpd_exclusions",
+        "blocking",
+        rgpd_offenders == 0,
+        f"{rgpd_offenders} ligne(s) pour des comptes exclus" if rgpd_offenders else "aucun compte exclu présent",
+    )
+
     if run is None:
         add("collection_run", "blocking", False, "aucun run de collecte en base")
     else:
@@ -133,6 +169,27 @@ def _run_checks(cur, max_delta_ratio):
                 f"{len(resolved)} seeds résolus, {len(failed)} échecs listés"
                 + (f", NON LISTÉS : {sorted(missing)}" if missing else ""),
             )
+            failed_handles = sorted(failed)
+            if failed_handles:
+                lost = [
+                    row[0]
+                    for row in all_rows(
+                        "SELECT handle FROM nodes WHERE handle = ANY(%s) AND is_seed = FALSE",
+                        (failed_handles,),
+                    )
+                ]
+                add(
+                    "failed_seeds_preserved",
+                    "blocking",
+                    not lost,
+                    (
+                        f"{len(failed_handles)} seed(s) en échec ; perte is_seed : {lost}"
+                        if lost
+                        else f"{len(failed_handles)} seed(s) en échec préservé(s)"
+                    ),
+                )
+            else:
+                add("failed_seeds_preserved", "blocking", True, "aucun seed en échec")
 
         if status in RUN_STATUSES:
             previous = one(
