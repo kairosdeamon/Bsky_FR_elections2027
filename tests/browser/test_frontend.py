@@ -353,3 +353,116 @@ def test_dates_readable_in_panel(page):
 def test_nodes_spacing_no_overlap(page):
     positions = page.evaluate("graphData.nodes.map(n => [n.x, n.y, n.z])")
     assert len({tuple(position) for position in positions}) == len(positions), "des nœuds se superposent"
+
+
+@pytest.fixture(scope="module")
+def large_base_url():
+    from tests.browser.mock_server import create_large_server
+
+    server = create_large_server()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+@pytest.fixture()
+def large_page(browser, large_base_url):
+    page = browser.new_page(viewport={"width": 1400, "height": 900})
+    page.goto(large_base_url)
+    page.wait_for_function(
+        "window.Plotly && document.getElementById('graph').data && document.getElementById('graph').data.length > 0",
+        timeout=60000,
+    )
+    page.wait_for_selector("#graph canvas", timeout=60000)
+    yield page
+    page.close()
+
+
+def test_tabpanel_roles(page):
+    """M5 : les vues sont des tabpanels reliés à leurs onglets."""
+    assert page.locator("#graph-view").get_attribute("role") == "tabpanel"
+    labelledby = page.locator("#graph-view").get_attribute("aria-labelledby") or ""
+    assert "view-full" in labelledby and "view-untrusted" in labelledby
+    assert page.locator("#timeline").get_attribute("role") == "tabpanel"
+    assert page.locator("#timeline").get_attribute("aria-labelledby") == "view-timeline"
+    assert page.locator("#indicators").get_attribute("role") == "tabpanel"
+    assert page.locator("#indicators").get_attribute("aria-labelledby") == "view-indicators"
+
+
+def test_legend_visible_only_on_graph_views(page):
+    """M5 : la légende des communautés n'apparaît que sur les vues graphe."""
+    assert page.locator("#community-legend").is_visible()
+    page.click("#view-timeline")
+    page.wait_for_timeout(400)
+    assert not page.locator("#community-legend").is_visible()
+    page.click("#view-indicators")
+    page.wait_for_timeout(400)
+    assert not page.locator("#community-legend").is_visible()
+    page.click("#view-full")
+    page.wait_for_timeout(400)
+    assert page.locator("#community-legend").is_visible()
+
+
+def test_mobile_no_overflow_timeline_indicators(page):
+    """M5 : pas de débordement horizontal sur Timeline et Indicateurs à 390 px."""
+    page.set_viewport_size({"width": 390, "height": 800})
+    page.click("#view-timeline")
+    page.wait_for_function(
+        "document.getElementById('timeline-chart').data && document.getElementById('timeline-chart').data.length > 0"
+    )
+    page.wait_for_timeout(800)
+    scroll_width = page.evaluate("document.documentElement.scrollWidth")
+    assert scroll_width <= 390, f"débordement Timeline : {scroll_width}px"
+    page.click("#view-indicators")
+    page.wait_for_timeout(800)
+    scroll_width = page.evaluate("document.documentElement.scrollWidth")
+    assert scroll_width <= 390, f"débordement Indicateurs : {scroll_width}px"
+
+
+def test_timeline_single_day_category_axis(page):
+    """M5 : une série sur un seul jour utilise un axe en catégories."""
+    page.click("#view-timeline")
+    page.evaluate(
+        """timelineData = {dates: ['2026-12-21'], series: [
+            {community: 0, label: 'alice.bsky.social', values: [3], details: [{post: 3, comment: 0, repost: 0}]}
+        ]}; renderTimeline();"""
+    )
+    page.wait_for_timeout(500)
+    assert page.evaluate("document.getElementById('timeline-chart').layout.xaxis.type") == "category"
+
+
+def test_large_accounts_list_paginated_seeds_first(large_page):
+    """M5 : la liste des comptes est paginée (50/page), seeds d'abord."""
+    large_page.click("#accounts-details summary")
+    large_page.wait_for_selector("#accounts-list table tr")
+    assert large_page.locator("#accounts-list table tr").count() == 51
+    assert large_page.locator("#accounts-page").inner_text() == "Page 1 / 100"
+    first_row = large_page.locator("#accounts-list table tr").nth(1).inner_text()
+    assert "large00000.bsky.social" in first_row
+    large_page.click("#accounts-next")
+    large_page.wait_for_timeout(300)
+    assert large_page.locator("#accounts-page").inner_text() == "Page 2 / 100"
+    assert large_page.locator("#accounts-list table tr").count() == 51
+    second_page_first_row = large_page.locator("#accounts-list table tr").nth(1).inner_text()
+    assert "large00050.bsky.social" in second_page_first_row
+    large_page.click("#accounts-prev")
+    large_page.wait_for_timeout(300)
+    assert large_page.locator("#accounts-page").inner_text() == "Page 1 / 100"
+    large_page.fill("#graph-search", "large00100")
+    large_page.wait_for_timeout(600)
+    assert large_page.locator("#accounts-list table tr").count() == 2
+    assert large_page.locator("#accounts-page").inner_text() == "Page 1 / 1"
+
+
+def test_large_legend_capped_with_autres(large_page):
+    """M5 : avec 33 communautés, la légende plafonne à 7 + « Autres » (gris),
+    et le graphe n'utilise pas plus de 8 couleurs."""
+    entries = large_page.locator("#community-legend > span")
+    assert entries.count() == 8
+    assert "Autres" in entries.nth(7).inner_text()
+    colors = large_page.evaluate(
+        "document.getElementById('graph').data.find(t => t.name === 'comptes').marker.color"
+    )
+    assert len(set(colors)) <= 8
+    assert "#9aa3b2" in colors

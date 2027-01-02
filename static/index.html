@@ -15,8 +15,9 @@
     .view-btn { background: #272b33; color: #e7e9ee; border: 1px solid #3a4150; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; text-decoration: none; }
     .view-btn.active { background: #7db7ff; color: #0f1115; }
     main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr); height: calc(100vh - 49px); }
-    #views { min-height: 500px; }
-    #timeline { height: 100%; min-height: 500px; }
+    #views { min-height: 500px; min-width: 0; }
+    #graph-view { height: 100%; min-height: 500px; min-width: 0; }
+    #timeline { height: 100%; min-height: 500px; min-width: 0; max-width: 100%; }
     #graph { height: calc(100% - 76px); min-height: 440px; }
     #graph-controls { padding: 8px 0; display: flex; gap: 12px; align-items: center; font-size: 13px; flex-wrap: wrap; }
     #graph-search { background: #14171d; color: #e7e9ee; border: 1px solid #3a4150; border-radius: 6px; padding: 4px 8px; font-size: 13px; min-width: 220px; }
@@ -24,20 +25,21 @@
     #community-legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
     #timeline { position: relative; overflow-y: auto; }
     #sankey-controls { padding: 8px 0; display: flex; gap: 16px; font-size: 13px; }
-    #timeline-chart { height: 320px; min-height: 280px; }
-    #sankey-chart { height: 420px; min-height: 380px; }
+    #timeline-chart { height: 320px; min-height: 280px; max-width: 100%; }
+    #sankey-chart { height: 420px; min-height: 380px; max-width: 100%; }
     #community-matrix { padding: 8px 0 16px; overflow-x: auto; }
     #community-matrix table { font-size: 12px; width: auto; }
     #community-matrix th, #community-matrix td { padding: 4px 8px; border: 1px solid #272b33; text-align: right; }
     #community-matrix th:first-child { text-align: left; }
     #sankey-tooltip { position: absolute; top: 48px; right: 16px; background: #14171d; border: 1px solid #272b33; border-radius: 6px; padding: 8px 12px; font-size: 13px; z-index: 10; }
     #sankey-tooltip .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
-    #indicators { padding: 16px; overflow-y: auto; height: 100%; }
-    .indicator-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+    #indicators { padding: 16px; overflow-y: auto; height: 100%; min-width: 0; max-width: 100%; }
+    .indicator-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; min-width: 0; }
+    #indicators table { max-width: 100%; }
     .indicator-card { background: #14171d; border: 1px solid #272b33; border-radius: 8px; padding: 12px; }
     .indicator-card .value { font-size: 24px; font-weight: 700; }
     .indicator-card .label { color: #9aa3b2; font-size: 12px; }
-    #panel { border-left: 1px solid #272b33; padding: 16px; overflow-y: auto; background: #14171d; }
+    #panel { border-left: 1px solid #272b33; padding: 16px; overflow-y: auto; background: #14171d; min-width: 0; }
     #panel h2 { font-size: 18px; margin: 0 0 4px; }
     #panel h3 { font-size: 14px; margin: 18px 0 6px; }
     .muted { color: #9aa3b2; font-size: 12px; }
@@ -57,10 +59,13 @@
     #accounts-list table { font-size: 12px; }
     #accounts-list th button { background: none; border: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; padding: 0; }
     .account-link { background: none; border: none; color: #7db7ff; cursor: pointer; font: inherit; padding: 0; text-decoration: underline; }
+    #accounts-pagination { display: flex; gap: 12px; align-items: center; padding: 8px 0; font-size: 12px; }
+    #accounts-pagination button:disabled { opacity: 0.4; cursor: default; }
     @media (max-width: 800px) {
       header { flex-wrap: wrap; }
-      main { grid-template-columns: 1fr; height: auto; }
+      main { grid-template-columns: minmax(0, 1fr); height: auto; }
       #views { min-height: 0; }
+      #graph-view { height: auto; min-height: 0; }
       #graph { height: 70vh; min-height: 360px; }
       #panel { border-left: none; border-top: 1px solid #272b33; }
       #graph-controls { gap: 8px; }
@@ -85,6 +90,7 @@
   </header>
   <main>
     <div id="views">
+      <div id="graph-view" role="tabpanel" aria-labelledby="view-full view-untrusted">
       <div id="graph-controls">
         <label><input type="checkbox" id="filter-interactions" checked> Interactions uniquement (follows masqués)</label>
         <input type="search" id="graph-search" placeholder="Rechercher un compte…" aria-label="Rechercher un compte (handle ou nom)">
@@ -97,7 +103,8 @@
         <summary>Comptes — liste accessible au clavier (cliquez un en-tête de colonne pour trier)</summary>
         <div id="accounts-list"></div>
       </details>
-      <div id="timeline" style="display: none">
+      </div>
+      <div id="timeline" role="tabpanel" aria-labelledby="view-timeline" style="display: none">
         <div id="sankey-controls">
           <label>Du <input type="date" id="sankey-from"></label>
           <label>Au <input type="date" id="sankey-to"></label>
@@ -110,7 +117,7 @@
         <div id="community-matrix"></div>
         <div id="sankey-tooltip" style="display: none"></div>
       </div>
-      <div id="indicators" style="display: none"></div>
+      <div id="indicators" role="tabpanel" aria-labelledby="view-indicators" style="display: none"></div>
     </div>
     <aside id="panel" aria-label="Détail du compte sélectionné">
       <p class="empty">Cliquez sur un nœud pour afficher le profil, le sentiment, l’influence et les contenus.</p>
@@ -126,12 +133,29 @@
     let selectedDid = null;
 
     const OKABE_ITO = ['#E69F00', '#56B4E9', '#009E73', '#F0E442', '#0072B2', '#D55E00', '#CC79A7'];
+    const MAIN_COMMUNITIES = 7;
+    const OTHER_COLOR = '#9aa3b2';
+
+    let communityRankingCache = null;
+
+    function communityRanking() {
+      if (communityRankingCache && communityRankingCache.data === graphData) return communityRankingCache.ids;
+      const counts = new Map();
+      ((graphData && graphData.nodes) || []).forEach(node => {
+        if (node.community === null || node.community === undefined) return;
+        counts.set(node.community, (counts.get(node.community) || 0) + 1);
+      });
+      const ids = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([id]) => id);
+      communityRankingCache = { data: graphData, ids };
+      return ids;
+    }
 
     function communityColor(community) {
+      const rank = communityRanking().indexOf(community);
+      if (rank >= 0 && rank < MAIN_COMMUNITIES) return OKABE_ITO[rank];
+      if (rank >= MAIN_COMMUNITIES) return OTHER_COLOR;
       const value = Number.isInteger(community) ? community : 0;
-      if (value >= 0 && value < OKABE_ITO.length) return OKABE_ITO[value];
-      const total = Math.max(OKABE_ITO.length + 1, (graphData && graphData.communities ? graphData.communities.length : 12) || 12);
-      return `hsl(${Math.round((value * 360) / total) % 360} 70% 62%)`;
+      return OKABE_ITO[((value % MAIN_COMMUNITIES) + MAIN_COMMUNITIES) % MAIN_COMMUNITIES];
     }
 
     function formatDate(value) {
@@ -352,27 +376,41 @@
       const container = document.getElementById('community-legend');
       container.replaceChildren();
       const ids = [...new Set(nodes.map(node => node.community).filter(id => id !== null && id !== undefined))];
-      ids.forEach(id => {
+      const ranking = communityRanking();
+      const main = ids
+        .filter(id => ranking.indexOf(id) < MAIN_COMMUNITIES)
+        .sort((a, b) => ranking.indexOf(a) - ranking.indexOf(b));
+      const hasOthers = ids.some(id => ranking.indexOf(id) >= MAIN_COMMUNITIES);
+      const appendEntry = (color, label) => {
         const item = el('span');
         const dot = el('span', undefined, 'dot');
-        dot.style.background = communityColor(id);
+        dot.style.background = color;
         item.appendChild(dot);
-        item.appendChild(document.createTextNode(communityLabel(id)));
+        item.appendChild(document.createTextNode(label));
         container.appendChild(item);
-      });
+      };
+      main.forEach(id => appendEntry(communityColor(id), communityLabel(id)));
+      if (hasOthers) appendEntry(OTHER_COLOR, 'Autres');
     }
 
     let accountsSort = { key: 'handle', direction: 1 };
+    let accountsPage = 0;
+    const ACCOUNTS_PAGE_SIZE = 50;
 
     function renderAccountsList(nodes) {
       const container = document.getElementById('accounts-list');
       container.replaceChildren();
       const sorted = [...nodes].sort((a, b) => {
+        const seedOrder = Number(!a.is_seed) - Number(!b.is_seed);
+        if (seedOrder) return seedOrder;
         const key = accountsSort.key;
         const valueA = key === 'community' ? communityLabel(a.community) : (a[key] || '');
         const valueB = key === 'community' ? communityLabel(b.community) : (b[key] || '');
         return valueA.localeCompare(valueB, 'fr') * accountsSort.direction;
       });
+      const totalPages = Math.max(1, Math.ceil(sorted.length / ACCOUNTS_PAGE_SIZE));
+      accountsPage = Math.min(accountsPage, totalPages - 1);
+      const pageNodes = sorted.slice(accountsPage * ACCOUNTS_PAGE_SIZE, (accountsPage + 1) * ACCOUNTS_PAGE_SIZE);
       const table = el('table');
       const head = el('tr');
       [['handle', 'Compte'], ['display_name', 'Nom'], ['party', 'Parti'], ['community', 'Communauté']].forEach(([key, label]) => {
@@ -382,13 +420,14 @@
         button.onclick = () => {
           if (accountsSort.key === key) accountsSort.direction *= -1;
           else accountsSort = { key, direction: 1 };
+          accountsPage = 0;
           renderAccountsList(currentGraphNodes(currentView));
         };
         th.appendChild(button);
         head.appendChild(th);
       });
       table.appendChild(head);
-      sorted.forEach(node => {
+      pageNodes.forEach(node => {
         const row = el('tr');
         const handleCell = el('td');
         const link = el('button', node.handle || node.did, 'account-link');
@@ -407,6 +446,24 @@
         table.appendChild(row);
       });
       container.appendChild(table);
+      const pagination = el('div');
+      pagination.id = 'accounts-pagination';
+      const prev = el('button', '← Précédent', 'view-btn');
+      prev.id = 'accounts-prev';
+      prev.disabled = accountsPage === 0;
+      prev.onclick = () => { accountsPage -= 1; renderAccountsList(currentGraphNodes(currentView)); };
+      const next = el('button', 'Suivant →', 'view-btn');
+      next.id = 'accounts-next';
+      next.disabled = accountsPage >= totalPages - 1;
+      next.onclick = () => { accountsPage += 1; renderAccountsList(currentGraphNodes(currentView)); };
+      const status = el('span', `Page ${accountsPage + 1} / ${totalPages}`);
+      status.id = 'accounts-page';
+      const total = el('span', `${sorted.length} compte(s)`, 'muted');
+      pagination.appendChild(prev);
+      pagination.appendChild(status);
+      pagination.appendChild(next);
+      pagination.appendChild(total);
+      container.appendChild(pagination);
     }
 
     function renderGraph(view) {
@@ -437,7 +494,8 @@
     function setView(view) {
       currentView = view;
       const isGraph = view === 'full' || view === 'untrusted';
-      document.getElementById('graph').style.display = isGraph ? '' : 'none';
+      document.getElementById('graph-view').style.display = isGraph ? '' : 'none';
+      accountsPage = 0;
       document.getElementById('timeline').style.display = view === 'timeline' ? '' : 'none';
       document.getElementById('indicators').style.display = view === 'indicators' ? '' : 'none';
       ['full', 'untrusted', 'timeline', 'indicators'].forEach(name => {
@@ -494,7 +552,7 @@
         margin: { l: 40, r: 20, b: 40, t: 20 },
         paper_bgcolor: '#0f1115', plot_bgcolor: '#0f1115',
         font: { color: '#e7e9ee', size: 12 },
-        xaxis: { title: 'Date' },
+        xaxis: (timelineData.dates || []).length <= 1 ? { title: 'Date', type: 'category' } : { title: 'Date' },
         yaxis: { title: 'Contenu(s)' },
         legend: { orientation: 'h' },
       }, { responsive: true, displaylogo: false });
@@ -650,11 +708,13 @@
       document.getElementById('graph-search').oninput = event => {
         searchQuery = event.target.value.trim();
         selectedDid = null;
+        accountsPage = 0;
         refreshGraph();
       };
       document.getElementById('graph-reset').onclick = () => {
         selectedDid = null;
         searchQuery = '';
+        accountsPage = 0;
         document.getElementById('graph-search').value = '';
         refreshGraph();
       };

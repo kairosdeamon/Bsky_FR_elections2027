@@ -304,24 +304,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send_file(ROOT / "static" / "index.html", "text/html; charset=utf-8")
         elif path == "/static/plotly-2.35.2.min.js":
             self.send_file(ROOT / "static" / "plotly-2.35.2.min.js", "application/javascript")
-        elif path == "/api/health":
-            self.send_json({"postgresql": "ok", "redis": "ok", "neo4j": "ok"})
-        elif path == "/api/graph":
-            labels = community_labels()
-            self.send_json({
-                "nodes": NODES,
-                "edges": EDGES,
-                "communities": [{"id": community, "label": label} for community, label in labels.items()],
-            })
-        elif path == "/api/timeline":
-            self.send_json(timeline_row())
-        elif path == "/api/sankey":
-            self.send_json(sankey_row(from_date=query.get("from", [None])[0], to_date=query.get("to", [None])[0]))
-        elif path == "/api/indicators":
-            self.send_json(indicator_row())
+            return
+        dataset = self.server.dataset
+        routes = {
+            "/api/health": "health",
+            "/api/graph": "graph",
+            "/api/timeline": "timeline",
+            "/api/sankey": "sankey",
+            "/api/indicators": "indicators",
+        }
+        if path in routes:
+            payload = dataset[routes[path]]
+            if callable(payload):
+                payload = payload(query) if path == "/api/sankey" else payload()
+            self.send_json(payload)
         elif path.startswith("/api/nodes/"):
-            did = path[len("/api/nodes/"):]
-            detail = node_detail(did)
+            detail = dataset["node_detail"](path[len("/api/nodes/"):])
             if detail is None:
                 self.send_json({"detail": "Node not found"}, status=404)
             else:
@@ -330,8 +328,75 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"detail": "Not found"}, status=404)
 
 
-def create_server(port=0):
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+def default_dataset():
+    def graph_payload():
+        labels = community_labels()
+        return {
+            "nodes": NODES,
+            "edges": EDGES,
+            "communities": [{"id": community, "label": label} for community, label in labels.items()],
+        }
+
+    return {
+        "health": lambda: {"postgresql": "ok", "redis": "ok", "neo4j": "ok"},
+        "graph": graph_payload,
+        "timeline": timeline_row,
+        "sankey": lambda query: sankey_row(
+            from_date=query.get("from", [None])[0], to_date=query.get("to", [None])[0]
+        ),
+        "indicators": indicator_row,
+        "node_detail": node_detail,
+    }
+
+
+def large_dataset(count=5000, communities_count=33):
+    """Dataset volumineux (M5) : `count` nœuds répartis sur `communities_count`
+    communautés, les 60 premiers étant des seeds."""
+    nodes = []
+    for index in range(count):
+        nodes.append({
+            "did": f"did:plc:large{index}",
+            "handle": f"large{index:05d}.bsky.social",
+            "display_name": f"Compte {index}",
+            "entity_type": "person",
+            "party": None,
+            "role": "candidat" if index < 60 else None,
+            "is_seed": index < 60,
+            "community": index % communities_count,
+            "x": (index % 100) * 0.1,
+            "y": ((index // 100) % 100) * 0.1,
+            "z": (index % 7) * 0.1,
+            "metrics": {"degree": 1, "pagerank": 0.001 * (index % 10)},
+        })
+    edges = [
+        {"source": f"did:plc:large{i}", "target": f"did:plc:large{(i + 1) % count}", "kind": "follow", "ref": f"did:plc:large{(i + 1) % count}"}
+        for i in range(200)
+    ] + [
+        {"source": f"did:plc:large{i}", "target": f"did:plc:large{(i + 2) % count}", "kind": "reply", "ref": f"at://did:plc:large{i}/post/{i}", "date": "2026-12-21"}
+        for i in range(50)
+    ]
+    return {
+        "health": lambda: {"postgresql": "ok", "redis": "ok", "neo4j": "ok"},
+        "graph": lambda: {
+            "nodes": nodes,
+            "edges": edges,
+            "communities": [{"id": community, "label": f"Communauté {community}"} for community in range(communities_count)],
+        },
+        "timeline": timeline_row,
+        "sankey": lambda query: sankey_row(),
+        "indicators": indicator_row,
+        "node_detail": lambda did: None,
+    }
+
+
+def create_server(port=0, dataset=None):
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.dataset = dataset if dataset is not None else default_dataset()
+    return server
+
+
+def create_large_server(count=5000):
+    return create_server(dataset=large_dataset(count=count))
 
 
 if __name__ == "__main__":
